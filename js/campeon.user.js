@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         Trader Poly — coletor de casas (CampeonBet, JogaBrasil, 99play, VelvetSpin, Betcoin, DonBet, Overtime, Cloudbet, Shuffle)
+// @name         Trader Poly — coletor de casas (CampeonBet, JogaBrasil, 99play, VelvetSpin, Betcoin, DonBet, Overtime, Cloudbet, Shuffle, Stake)
 // @namespace    https://maxmox.github.io/Trader_Poly
-// @version      1.27
+// @version      1.28
 // @downloadURL  https://maxmox.github.io/Trader_Poly/js/campeon.user.js
 // @updateURL    https://maxmox.github.io/Trader_Poly/js/campeon.user.js
-// @description  Na CampeonBet, JogaBrasil, 99play, VelvetSpin, Betcoin, DonBet, Overtime, Cloudbet e Shuffle: "Capturar esta tela" lê as props que JÁ ESTÃO NA TELA (nenhuma consulta extra ao site) e "Abrir a comparação" manda para a aba "Casa × Painel" do Trader Poly (1.18; "Casas × DK" num botão à parte). Fora dessas duas casas (e dos quadros embutidos nelas) não faz nada.
+// @description  Na CampeonBet, JogaBrasil, 99play, VelvetSpin, Betcoin, DonBet, Overtime, Cloudbet, Shuffle e Stake: "Capturar esta tela" lê as props que JÁ ESTÃO NA TELA (nenhuma consulta extra ao site) e "Abrir a comparação" manda para a aba "Casa × Painel" do Trader Poly (1.18; "Casas × DK" num botão à parte). Fora dessas duas casas (e dos quadros embutidos nelas) não faz nada.
 // @match        *://*/*
 // @grant        GM_registerMenuCommand
 // @grant        GM_openInTab
@@ -26,9 +26,9 @@
 //   quando o quadro está embutido numa das casas (location.ancestorOrigins); a caixa azul fica na página de fora e pede a
 //   leitura aos quadros por postMessage. v1.11: de volta ao document-idle, sem mexer em nada da página.
 (() => {
-  const SITE = "https://maxmox.github.io/Trader_Poly", CHAVE = "traderpoly_capturas", VERSAO = "1.27";
+  const SITE = "https://maxmox.github.io/Trader_Poly", CHAVE = "traderpoly_capturas", VERSAO = "1.28";
   // 99play (v1.9, 25/10/2026): mesma plataforma da CampeonBet (Altenar) — mesmos quadros e tabela; odd com vírgula
-  const casaDe = (s) => (/(^|\.|\/\/)campeonbet\.[a-z]+/i.test(s) ? "campeon" : /(^|\.|\/\/)jogabrasil\.[a-z]+/i.test(s) ? "jogabrasil" : /(^|\.|\/\/)99play\.[a-z]+/i.test(s) ? "play99" : /(^|\.|\/\/)velvetspin\.[a-z]+/i.test(s) ? "velvet" : /(^|\.|\/\/)betcoin\.[a-z]+/i.test(s) ? "betcoin" : /(^|\.|\/\/)donbet\.[a-z]+/i.test(s) ? "donbet" : /(^|\.|\/\/)overtimemarkets\.[a-z]+|(^|\.|\/\/)overtime\.io\b/i.test(s) ? "overtime" : /(^|\.|\/\/)cloudbet\.[a-z]+/i.test(s) ? "cloudbet" : /(^|\.|\/\/)shuffle\.[a-z]+/i.test(s) ? "shuffle" : null);
+  const casaDe = (s) => (/(^|\.|\/\/)campeonbet\.[a-z]+/i.test(s) ? "campeon" : /(^|\.|\/\/)jogabrasil\.[a-z]+/i.test(s) ? "jogabrasil" : /(^|\.|\/\/)99play\.[a-z]+/i.test(s) ? "play99" : /(^|\.|\/\/)velvetspin\.[a-z]+/i.test(s) ? "velvet" : /(^|\.|\/\/)betcoin\.[a-z]+/i.test(s) ? "betcoin" : /(^|\.|\/\/)donbet\.[a-z]+/i.test(s) ? "donbet" : /(^|\.|\/\/)overtimemarkets\.[a-z]+|(^|\.|\/\/)overtime\.io\b/i.test(s) ? "overtime" : /(^|\.|\/\/)cloudbet\.[a-z]+/i.test(s) ? "cloudbet" : /(^|\.|\/\/)shuffle\.[a-z]+/i.test(s) ? "shuffle" : /(^|\.|\/\/)stake\.(com|bet\.br|ac|games|bet|pet|mba|jp|bz|ceo|krd)(\/|:|$)/i.test(s) ? "stake" : null);
   // Cloudbet (v1.24, 13/11/2026, pelos prints do usuário; cloudbet.com/pt-br/sports/basketball/usa-nba/<id>?markets-tab=playerProps):
   // título do jogo "IND Pacers v NY Knicks"; aba "Props de jogadores" › quadros "Jogador - Total De Pontos",
   // "Total De Assistências + Rebotes De Jogador", "1º Quarto - Total De Pontos De Jogador" (parcial: a aba pula) ›
@@ -324,6 +324,49 @@
     const cap = (x) => x.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return m ? `${cap(m[1])} - ${cap(m[2])}` : "";
   };
+  // Stake v1.28 (28/11/2026, pelos prints do usuário; stake.com/pt/sports/basketball/usa/nba/<id>-<times>/markets/player-props):
+  // Mercados › aba "Aposta ao Jogador" › time › quadro do jogador "Deandre Ayton (C)" › uma linha por estatística:
+  //   "Pontos (Atual: 0)" | "Últimos 5: 4 ▸ 0 ▸ 0 ▸ 0 ▸ 0" | "4.5" | "Acima" 1,89 | "Abaixo" 1,79
+  // ("(Atual: N)" só ao vivo; lado fechado = botão "Suspenso" sem rótulo: o 1º botão é o Acima, o 2º o Abaixo).
+  // Lê a página como sequência de textos (aguenta o texto quebrado em pedaços e setas em texto ou em ícone); o jogador é o
+  // último nome antes da linha (o quadro de cima), com a posição entre parênteses ou sem ela.
+  function capturarStake() {
+    const S = folhas(document.body || document.documentElement).filter((x) => !/^[▸›•·▾▴▼▲↑↓]+$/.test(x));
+    const J = "\n" + S.join("\n") + "\n";
+    const ODD = String.raw`(\d{1,3}[.,]\d{1,3})`;
+    const ROW = new RegExp(String.raw`\n([^\n(\d][^\n(]{1,58}?)\s*(?:\n?\(\s*\n?(?:Atual|Current)\s*:?\s*\n?\d+\s*\n?\)\s*)?\n(?:(?:[ÚU]ltimos|Last)[^A-Za-zÀ-ÿ]*?\n)?(\d{1,3}(?:[.,]\d)?)\n(?:(?:Acima|Over|Mais)[^\d]{0,8}?${ODD}|Suspenso|Suspended)\n(?:[^\d\n]{1,3}\n)?(?:(?:Abaixo|Under|Menos)[^\d]{0,8}?${ODD}|Suspenso|Suspended)(?=\n)`, "g");
+        const NAO_NOME = /pontos|rebotes|assist|tr[eê]s|roubos|tocos|duplo|triplo|acima|abaixo|suspenso|[uú]ltimos|atual|mercados|aposta|popular|quarters|half|combo|points|basquete|procurar|equipe|partida|mostrar|ver mais|carregar/i;
+    // nome do quadro no trecho entre duas linhas de mercado: o último "Nome (POS)" (junta "(C)" quebrado do nome); se não
+    // houver posição, o último texto com cara de nome (2+ palavras, sem número, sem palavra de mercado)
+    const CAB = /(?:^|\n)([^\n()]{3,45}?)\s*\n?\s*\(\s*\n?\s*(?:PG|SG|SF|PF|C|G|F|G-F|F-G|F-C|C-F|GF|FC)\s*\n?\s*\)/g;
+    const TIME = /^(washington|orlando|los angeles|new york|golden state|san antonio|oklahoma|new orleans|portland|utah|denver|phoenix|sacramento|memphis|minnesota|milwaukee|chicago|cleveland|detroit|indiana|toronto|boston|brooklyn|philadelphia|charlotte|atlanta|miami|houston|dallas|la)\b/i;
+    const nomeNoTrecho = (t) => {
+      const cab = [...t.matchAll(CAB)].map((m) => m[1].trim()).filter((x) => !/\d/.test(x) && !NAO_NOME.test(x)).pop();
+      if (cab) return cab;
+      const T = t.split("\n").map((x) => x.trim()).filter(Boolean);
+      for (let i = T.length - 1; i >= 0; i--) if (/^[\p{L}][\p{L}\p{M}'’.\- ]{2,40}$/u.test(T[i]) && /\s/.test(T[i]) && !NAO_NOME.test(T[i]) && !TIME.test(T[i])) return T[i];
+      return null;
+    };
+    const pares = [];
+    let jog = null, fim = 0;
+    for (const m of J.matchAll(ROW)) {
+      const trecho = J.slice(fim, m.index);
+      if (trecho.replace(/\s/g, "")) jog = nomeNoTrecho(trecho) || jog;
+      fim = m.index + m[0].length;
+      const est = m[1].replace(/\s+/g, " ").trim();
+      if (!jog || /quarto|tempo|parte|metade|half|quarter|dupl|tripl|tentativ|faltas|lances livres|perdas|turnover|primeir|[1-4]º/i.test(est)) continue;
+      const O = m[3] ? num(m[3]) : null, U = m[4] ? num(m[4]) : null;
+      if (O == null && U == null) continue;
+      pares.push([/tr[eê]s convertid/i.test(est) ? "Cestas de três pontos" : est, jog, num(m[2]), O, U]);
+    }
+    return pares;
+  }
+  // nome do jogo na Stake: o endereço ".../1795903200000-washington-wizards-orlando-magic/markets/…" não separa os times →
+  // "Washington Wizards Orlando Magic · 1795903200000" (a aba acha o jogo pelos jogadores)
+  const jogoStake = () => {
+    const m = location.pathname.split("/").filter(Boolean).map((x) => x.match(/^(\d{6,})-([a-z0-9-]+)$/i)).find(Boolean);
+    return m ? `${m[2].replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase())} · ${m[1]}` : "";
+  };
   // nome do jogo na Cloudbet: "IND Pacers v NY Knicks" → "IND Pacers - NY Knicks"
   const jogoCloudbet = () => (folhas(document.body || document.documentElement).find((x) => /^[A-Z][\w .'&]+ v [A-Z][\w .'&]+$/.test(x) && x.length <= 70) || "").replace(" v ", " - ");
 
@@ -333,6 +376,7 @@
     const cache = new Map(), F = (el) => cache.get(el) || cache.set(el, folhas(el)).get(el);
     if (CASA === "cloudbet") return { nome: jogoCloudbet() || nomeDoJogo(els, F), pares: capturarCloudbet() };
     if (CASA === "shuffle") return { nome: jogoShuffle() || nomeDoJogo(els, F), pares: capturarShuffle() };
+    if (CASA === "stake") return { nome: jogoStake() || nomeDoJogo(els, F), pares: capturarStake() };
     if (CASA === "overtime") return { nome: jogoOvertime() || nomeDoJogo(els, F), pares: capturarOvertime() };
     if (CASA === "donbet") return { nome: nomeDoJogo(els, F), pares: capturarDonbet() };
     if (CASA === "betcoin") {
@@ -409,7 +453,9 @@
     const velhos = jogos.filter((j) => Date.now() - j.em > 30 * 60e3).length;
     return `📊 Trader Poly · ${jogos.length} jogo(s), ${n} linhas capturadas${velhos ? ` (${velhos} jogo(s) com mais de 30 min)` : ""}`;
   };
-  const COMO = CASA === "shuffle"
+  const COMO = CASA === "stake"
+    ? "Abra o jogo › Mercados › aba \"Aposta ao Jogador\", deixe abertos os quadros dos jogadores (os dois times), role a lista até o fim e aperte D (ou \"Capturar esta tela\"). As capturas se somam; no fim, \"Abrir a comparação\"."
+    : CASA === "shuffle"
     ? "Abra o jogo › aba de mercados de jogadores (PLAYER_MARKETS), role a lista até o fim e aperte D (ou \"Capturar esta tela\"); se ela carrega aos poucos, capture de novo (as capturas se somam). No fim, \"Abrir a comparação\"."
     : CASA === "cloudbet"
     ? "Abra o jogo › aba \"Props de jogadores\", abra os quadros (Jogador - Total De Pontos, Rebotes, Assistências, combinações), role até o fim e aperte D (ou \"Capturar esta tela\"). As capturas se somam; no fim, \"Abrir a comparação\"."
