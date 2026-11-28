@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Trader Poly — coletor de casas (CampeonBet, JogaBrasil, 99play, VelvetSpin, Betcoin, DonBet, Overtime, Cloudbet, Shuffle, Stake)
 // @namespace    https://maxmox.github.io/Trader_Poly
-// @version      1.28
+// @version      1.29
 // @downloadURL  https://maxmox.github.io/Trader_Poly/js/campeon.user.js
 // @updateURL    https://maxmox.github.io/Trader_Poly/js/campeon.user.js
 // @description  Na CampeonBet, JogaBrasil, 99play, VelvetSpin, Betcoin, DonBet, Overtime, Cloudbet, Shuffle e Stake: "Capturar esta tela" lê as props que JÁ ESTÃO NA TELA (nenhuma consulta extra ao site) e "Abrir a comparação" manda para a aba "Casa × Painel" do Trader Poly (1.18; "Casas × DK" num botão à parte). Fora dessas duas casas (e dos quadros embutidos nelas) não faz nada.
@@ -26,7 +26,7 @@
 //   quando o quadro está embutido numa das casas (location.ancestorOrigins); a caixa azul fica na página de fora e pede a
 //   leitura aos quadros por postMessage. v1.11: de volta ao document-idle, sem mexer em nada da página.
 (() => {
-  const SITE = "https://maxmox.github.io/Trader_Poly", CHAVE = "traderpoly_capturas", VERSAO = "1.28";
+  const SITE = "https://maxmox.github.io/Trader_Poly", CHAVE = "traderpoly_capturas", VERSAO = "1.29";
   // 99play (v1.9, 25/10/2026): mesma plataforma da CampeonBet (Altenar) — mesmos quadros e tabela; odd com vírgula
   const casaDe = (s) => (/(^|\.|\/\/)campeonbet\.[a-z]+/i.test(s) ? "campeon" : /(^|\.|\/\/)jogabrasil\.[a-z]+/i.test(s) ? "jogabrasil" : /(^|\.|\/\/)99play\.[a-z]+/i.test(s) ? "play99" : /(^|\.|\/\/)velvetspin\.[a-z]+/i.test(s) ? "velvet" : /(^|\.|\/\/)betcoin\.[a-z]+/i.test(s) ? "betcoin" : /(^|\.|\/\/)donbet\.[a-z]+/i.test(s) ? "donbet" : /(^|\.|\/\/)overtimemarkets\.[a-z]+|(^|\.|\/\/)overtime\.io\b/i.test(s) ? "overtime" : /(^|\.|\/\/)cloudbet\.[a-z]+/i.test(s) ? "cloudbet" : /(^|\.|\/\/)shuffle\.[a-z]+/i.test(s) ? "shuffle" : /(^|\.|\/\/)stake\.(com|bet\.br|ac|games|bet|pet|mba|jp|bz|ceo|krd)(\/|:|$)/i.test(s) ? "stake" : null);
   // Cloudbet (v1.24, 13/11/2026, pelos prints do usuário; cloudbet.com/pt-br/sports/basketball/usa-nba/<id>?markets-tab=playerProps):
@@ -327,14 +327,15 @@
   // Stake v1.28 (28/11/2026, pelos prints do usuário; stake.com/pt/sports/basketball/usa/nba/<id>-<times>/markets/player-props):
   // Mercados › aba "Aposta ao Jogador" › time › quadro do jogador "Deandre Ayton (C)" › uma linha por estatística:
   //   "Pontos (Atual: 0)" | "Últimos 5: 4 ▸ 0 ▸ 0 ▸ 0 ▸ 0" | "4.5" | "Acima" 1,89 | "Abaixo" 1,79
-  // ("(Atual: N)" só ao vivo; lado fechado = botão "Suspenso" sem rótulo: o 1º botão é o Acima, o 2º o Abaixo).
+  // ("(Atual: N)" só ao vivo; lado fechado = "Acima" + "Suspenso" no lugar da odd — v1.29, Diagnóstico real de 28/11: a v1.28
+  // esperava só "Suspenso" e perdia ~1/3 das linhas; sem o rótulo também vale: o 1º botão é o Acima, o 2º o Abaixo).
   // Lê a página como sequência de textos (aguenta o texto quebrado em pedaços e setas em texto ou em ícone); o jogador é o
   // último nome antes da linha (o quadro de cima), com a posição entre parênteses ou sem ela.
   function capturarStake() {
     const S = folhas(document.body || document.documentElement).filter((x) => !/^[▸›•·▾▴▼▲↑↓]+$/.test(x));
     const J = "\n" + S.join("\n") + "\n";
     const ODD = String.raw`(\d{1,3}[.,]\d{1,3})`;
-    const ROW = new RegExp(String.raw`\n([^\n(\d][^\n(]{1,58}?)\s*(?:\n?\(\s*\n?(?:Atual|Current)\s*:?\s*\n?\d+\s*\n?\)\s*)?\n(?:(?:[ÚU]ltimos|Last)[^A-Za-zÀ-ÿ]*?\n)?(\d{1,3}(?:[.,]\d)?)\n(?:(?:Acima|Over|Mais)[^\d]{0,8}?${ODD}|Suspenso|Suspended)\n(?:[^\d\n]{1,3}\n)?(?:(?:Abaixo|Under|Menos)[^\d]{0,8}?${ODD}|Suspenso|Suspended)(?=\n)`, "g");
+    const ROW = new RegExp(String.raw`\n([^\n(\d][^\n(]{1,58}?)\s*(?:\n?\(\s*\n?(?:Atual|Current)\s*:?\s*\n?\d+\s*\n?\)\s*)?\n(?:(?:[ÚU]ltimos|Last)[^A-Za-zÀ-ÿ]*?\n)?(\d{1,3}(?:[.,]\d)?)\n(?:(?:Acima|Over|Mais)[^\dA-Za-zÀ-ÿ]{0,8}?${ODD}|(?:(?:Acima|Over|Mais)\s*)?(?:Suspenso|Suspended))\n(?:[^\d\n]{1,3}\n)?(?:(?:Abaixo|Under|Menos)[^\dA-Za-zÀ-ÿ]{0,8}?${ODD}|(?:(?:Abaixo|Under|Menos)\s*)?(?:Suspenso|Suspended))(?=\n)`, "g");
         const NAO_NOME = /pontos|rebotes|assist|tr[eê]s|roubos|tocos|duplo|triplo|acima|abaixo|suspenso|[uú]ltimos|atual|mercados|aposta|popular|quarters|half|combo|points|basquete|procurar|equipe|partida|mostrar|ver mais|carregar/i;
     // nome do quadro no trecho entre duas linhas de mercado: o último "Nome (POS)" (junta "(C)" quebrado do nome); se não
     // houver posição, o último texto com cara de nome (2+ palavras, sem número, sem palavra de mercado)
