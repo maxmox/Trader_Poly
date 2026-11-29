@@ -1122,10 +1122,30 @@ function quandoTxt(st) {
 // temporada; data/padroes/calibracao/jogadores.json, scripts/calibracao_dados.mjs), com a temporada inteira MENOS o
 // jogo do quadro (24/11, usuário: "pode usar a temporada inteira, só não usa o próprio jogo"). Mínimo 4 jogos, como lá.
 // semJogo = id do jogo que fica fora (o do quadro; ao vivo o jogo ainda não está na tabela, que é refeita às 13 h)
-export function calJog(aid, k, semJogo) {
+// sit (29/11/2026, usuário: "com base no momento atual da partida"): {q: em quadra 0/1, p: placar do time 0 ≤6, 1 7–14, 2 15+}
+// → só os momentos dele nessa situação (4+ jogos), senão o jogo todo com o aviso (sit: null, pouca: true)
+export const sitPlacar = (mg) => { const a = Math.abs(mg ?? 0); return a <= 6 ? 0 : a < 15 ? 1 : 2; };
+export function calJog(aid, k, semJogo, sit = null) {
   const ki = PAINEL.cj?.ks?.indexOf(k) ?? -1, L = PAINEL.cj?.j?.[aid];
   if (ki < 0 || !L) return null;
-  const id = String(semJogo ?? ""), c0 = 2 + 3 * ki;
+  const id = String(semJogo ?? ""), c0 = 2 + 3 * ki, ns = 2 + 3 * PAINEL.cj.ks.length;
+  if (sit) {
+    const ch = `${sit.q}|${sit.p}`;
+    const gs = [];
+    let N = 0, O = 0, P = 0;
+    for (const r of L) {
+      const c = r[0] === id ? null : r[ns]?.[k]?.[ch];
+      if (!c || !c[0]) continue;
+      const pe = c[2] / 100;
+      N += c[0]; O += c[1]; P += pe; gs.push([c[0], c[1] - pe]);
+    }
+    if (gs.length >= 4) {
+      const dif = (O - P) / N;
+      let s2 = 0;
+      for (const [n, z] of gs) s2 += (z - n * dif) ** 2;
+      return { n: gs.length, over: O / N, esp: P / N, ep: Math.sqrt(s2) / N, sit };
+    }
+  }
   let N = 0, O = 0, P = 0;
   const gs = [];
   for (const r of L) {
@@ -1137,21 +1157,23 @@ export function calJog(aid, k, semJogo) {
   const dif = (O - P) / N;
   let s2 = 0;
   for (const [n, z] of gs) s2 += (z - n * dif) ** 2;
-  return { n: gs.length, over: O / N, esp: P / N, ep: Math.sqrt(s2) / N };
+  return { n: gs.length, over: O / N, esp: P / N, ep: Math.sqrt(s2) / N, pouca: !!sit, pedida: sit };
 }
 // "+5pp" discreto (verde = Over ganhou mais que o esperado, a justa dele fica baixa; vermelho = alta; apagado = acaso)
-export function calJogHtml(aid, k, semJogo) {
-  const c = calJog(aid, k, semJogo);
+export function calJogHtml(aid, k, semJogo, sit = null) {
+  const c = calJog(aid, k, semJogo, sit);
   if (!c || c.over == null) return "";
   const dif = 100 * (c.over - c.esp), forte = Math.abs(c.over - c.esp) >= 2 * c.ep && Math.abs(dif) >= 2;
   const txt = Math.round(Math.abs(dif)) === 0 ? "0" : `${dif > 0 ? "+" : "−"}${Math.abs(dif).toFixed(0)}`;
-  const tip = `Calibração dele em ${ESTATS.find((e) => e[0] === k)?.[1] ?? k} (${c.n} jogos desta temporada, sem este): Over contra a nossa justa ${Math.round(100 * c.over)}% × ${Math.round(100 * c.esp)}% esperado = ${txt} pp. + = a justa dele costuma ficar baixa; − = alta.${forte ? "" : " Apagado = dentro do acaso (2 erros-padrão)."}`;
+  const sTxt = (x) => `${x.q ? "em quadra" : "no banco"}, placar do time ${["até 6", "de 7 a 14", "15 ou mais"][x.p]}`;
+  const onde = c.sit ? `, só ${sTxt(c.sit)}` : c.pouca ? `, jogo todo (menos de 4 jogos ${sTxt(c.pedida)})` : ", jogo todo";
+  const tip = `Calibração dele em ${ESTATS.find((e) => e[0] === k)?.[1] ?? k} (${c.n} jogos desta temporada, sem este${onde}): Over contra a nossa justa ${Math.round(100 * c.over)}% × ${Math.round(100 * c.esp)}% esperado = ${txt} pp. + = a justa dele costuma ficar baixa; − = alta.${forte ? "" : " Apagado = dentro do acaso (2 erros-padrão)."}`;
   const cls = txt === "0" ? "muted" : dif > 0 ? "cal-over" : "cal-under";
   return `<span class="sim-cal ${cls}${forte ? "" : " cv-cal-fraco"}" title="${esc(tip)}">${txt}pp</span>`;
 }
 
 // célula de uma estatística: feito grande, deveria pequeno, barra do ritmo e a linha justa × pré-jogo
-function celula(e, ins, aid, k) {
+function celula(e, ins, aid, k, sit = null) {
   const alvo = `data-aid="${aid}" data-k="${k}" title="clique para registrar uma entrada"`;
   if (e.deveria == null) return `<td class="pc" ${alvo}><b class="pc-feito">${e.feito}</b></td>`;
   const insH = ins ? `<div class="pc-ins" style="color:${ins.z > 0 ? COR_O : COR_U}" title="${esc(insTxt(ins))}">${ins.z > 0 ? "↑" : "↓"} ${ins.u > 0 ? "+" : "−"}${num(Math.abs(ins.u))}${Math.abs(ins.z) >= 0.15 ? " ●" : ""}</div>` : "";
@@ -1164,7 +1186,7 @@ function celula(e, ins, aid, k) {
   return `<td class="pc${forte ? " forte" : ""}" style="--cor:${cor}" ${alvo}>
     <div class="pc-top"><b class="pc-feito" style="color:${r == null ? "var(--ink)" : cor}">${e.feito}</b><span class="pc-dev">/ ${num(e.deveria)}</span></div>
     <div class="pbar" title="feito ÷ deveria: ${r == null ? "–" : num(r, 2)}"><i style="width:${larg}%;background:${cor}"></i><em></em></div>
-    <div class="pc-fim">${seta}<b>${num(e.justa)}</b>${calJogHtml(aid, k, PAINEL.gid)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${insH}</td>`;
+    <div class="pc-fim">${seta}<b>${num(e.justa)}</b>${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${insH}</td>`;
 }
 
 // minutos de um quarto: real / esperado antes do jogo; quarto encerrado com 2+ min de diferença ganha cor; o atual tem borda
@@ -1185,7 +1207,8 @@ export function chipsJogador({ j, b, x, quadra, mq, rot, mg, ch, hv }, rel) {
 function tabelaTime(sigla, linhas, semBase, rel) {
   const pr = rel.p > 4;
   const corpo = linhas.map((p) => {
-    const { j, b, x, quadra, mq, ins, cmin } = p;
+    const { j, b, x, quadra, mq, ins, cmin, mg } = p;
+    const sit = quadra == null || rel.fim ? null : { q: quadra ? 1 : 0, p: sitPlacar(mg) }; // calibração dele no momento atual
     const notaMin = cmin ? `<small style="color:${COR_O}" title="${esc(`quente em pontos (${cmin.faixa}) com o time ${cmin.est}: o técnico costuma deixar em quadra; ${b?.starter ? "titular" : "reserva"} nessa situação joga em média ${num(cmin.min)} min a mais que os companheiros (mesmo sinal em 3 testes)`)}">+${num(cmin.min)} min (quente, time ${cmin.est})</small>` : "";
     const pf = b?.pf ?? 0;
     const pfCor = pf >= 5 ? "var(--bad)" : pf >= 4 ? "var(--warn)" : "var(--ink-3)";
@@ -1196,7 +1219,7 @@ function tabelaTime(sigla, linhas, semBase, rel) {
     return `<tr${cm?.n === 2 ? ' class="min-incerto"' : ""}><td class="pj"><span class="pj-nome">${dot}<b>${esc(j.nome)}</b>${seloMin(j, rel)}</span><span class="pj-sub"><small style="color:${pfCor}">${b ? `${pf} falta${pf === 1 ? "" : "s"}` : "não entrou"}</small>${chipsJogador(p, rel)}</span>${mupHtml(j)}</td>
       <td class="pmin"><b style="color:${minCor}">${b ? b.min : 0}</b><small>de ~${num(x.minAgora, 0)} · fim ~${num((b?.min || 0) + x.minResto, 0)}${cm && !rel.fim ? ` ± ${num(cm.sdResto, 0)}` : ""}</small>${notaMin}</td>
       ${[1, 2, 3, 4].map((q) => celQuarto(mq?.[q - 1], x.espQ[q - 1], q, rel)).join("")}${pr ? `<td class="pq0"><b>${num((mq || []).slice(4).reduce((a, c) => a + c, 0))}</b></td>` : ""}
-      ${ESTATS.map(([k]) => celula(x.est[k], ins?.[k], j.aid, k)).join("")}</tr>`;
+      ${ESTATS.map(([k]) => celula(x.est[k], ins?.[k], j.aid, k, sit)).join("")}</tr>`;
   }).join("");
   const extra = semBase.length ? `<p class="hint" style="margin:6px 0 0">Sem projeção na análise do dia: ${semBase.map((b) => `${esc(b.nome)} ${b.min} min, ${b.pts} pts, ${b.reb} reb, ${b.ast} ast`).join(" · ")}</p>` : "";
   return `<h3 class="ptime">${esc(sigla)}</h3><div class="tbl-wrap"><table class="painel"><thead><tr><th>Jogador</th><th>Min</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th>${pr ? "<th>Pr</th>" : ""}${ESTATS.map(([, n]) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${corpo}</tbody></table></div>${extra}`;

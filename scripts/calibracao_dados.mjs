@@ -132,20 +132,25 @@ fs.writeFileSync(path.join(out, "celulas.json"), JSON.stringify({
 const porJog = {};
 ent.jog.forEach((j, i) => {
   const lin = [j.g, j.d];
+  const sit = {}; // 29/11/2026 (usuário: a calibração dele no Painel pelo momento atual): k → {"quadra|placar": [n, Over, esperado %]}
   KS.forEach((k) => {
     let n = 0, o = 0, ps = 0;
     for (let m = 0; m < NM; m++) {
       const x = d[k][i * NM + m];
       if (x == null) continue;
       n++; o += x > 0 ? 1 : 0; ps += p[k][i * NM + m];
+      const e = est[i * NM + m], c = ((sit[k] ||= {})[`${e & 1}|${e >> 1}`] ||= [0, 0, 0]);
+      c[0]++; c[1] += x > 0 ? 1 : 0; c[2] += p[k][i * NM + m];
     }
     lin.push(n, o, Math.round(ps / 10));
   });
+  for (const v of Object.values(sit)) for (const c of Object.values(v)) c[2] = Math.round(c[2] / 10);
+  lin.push(sit);
   (porJog[j.a] ||= []).push(lin);
 });
 fs.writeFileSync(path.join(out, "jogadores.json"), JSON.stringify({
   gerado: new Date().toISOString().slice(0, 16), ks: KS,
-  leia: "j[aid] = [[jogo, dia UTC, e por estatística na ordem de ks: n momentos, Over, soma do Over esperado em %], …]",
+  leia: "j[aid] = [[jogo, dia UTC, e por estatística na ordem de ks: n momentos, Over, soma do Over esperado em %, {k: {\"em quadra|placar 0/1/2\": [n, Over, esperado %]}}], …]",
   j: porJog,
 }));
 const tam = (f) => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0);
