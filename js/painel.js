@@ -1122,29 +1122,44 @@ function quandoTxt(st) {
 // temporada; data/padroes/calibracao/jogadores.json, scripts/calibracao_dados.mjs), com a temporada inteira MENOS o
 // jogo do quadro (24/11, usuário: "pode usar a temporada inteira, só não usa o próprio jogo"). Mínimo 4 jogos, como lá.
 // semJogo = id do jogo que fica fora (o do quadro; ao vivo o jogo ainda não está na tabela, que é refeita às 13 h)
-// sit (29/11/2026, usuário: "com base no momento atual da partida"): {q: em quadra 0/1, p: placar do time 0 ≤6, 1 7–14, 2 15+}
-// → só os momentos dele nessa situação (4+ jogos), senão o jogo todo com o aviso (sit: null, pouca: true)
+// sit (29/11/2026, usuário: "com base no momento atual da partida" e "separado pelo minuto"): {q: em quadra 0/1, p: placar
+// do time 0 ≤6, 1 7–14, 2 15+, t: segundos de jogo}. Três níveis, do mais específico para o mais geral, cada um com 4+ jogos:
+// (1) a situação de agora perto deste minuto (±2 min), (2) a situação em qualquer minuto, (3) o jogo todo. jogadores.json leva
+// por jogo, para cada estatística, cada momento da grade codificado: (situação × 2 + Over) × 101 + esperado em %.
 export const sitPlacar = (mg) => { const a = Math.abs(mg ?? 0); return a <= 6 ? 0 : a < 15 ? 1 : 2; };
+const fecharCal = (N, O, P, gs) => {
+  const dif = (O - P) / N;
+  let s2 = 0;
+  for (const [n, z] of gs) s2 += (z - n * dif) ** 2;
+  return { n: gs.length, over: O / N, esp: P / N, ep: Math.sqrt(s2) / N };
+};
 export function calJog(aid, k, semJogo, sit = null) {
   const ki = PAINEL.cj?.ks?.indexOf(k) ?? -1, L = PAINEL.cj?.j?.[aid];
   if (ki < 0 || !L) return null;
-  const id = String(semJogo ?? ""), c0 = 2 + 3 * ki, ns = 2 + 3 * PAINEL.cj.ks.length;
-  if (sit) {
-    const ch = `${sit.q}|${sit.p}`;
-    const gs = [];
+  const id = String(semJogo ?? ""), c0 = 2 + 3 * ki, nc = 2 + 3 * PAINEL.cj.ks.length, grade = PAINEL.cj.grade || [];
+  const somar = (ok) => {
     let N = 0, O = 0, P = 0;
+    const gs = [];
     for (const r of L) {
-      const c = r[0] === id ? null : r[ns]?.[k]?.[ch];
-      if (!c || !c[0]) continue;
-      const pe = c[2] / 100;
-      N += c[0]; O += c[1]; P += pe; gs.push([c[0], c[1] - pe]);
+      const a = r[0] === id ? null : r[nc]?.[k];
+      if (!a) continue;
+      let n = 0, o = 0, pe = 0;
+      a.forEach((c, m) => {
+        if (c < 0 || !ok(Math.floor(c / 202), m)) return;
+        n++; o += Math.floor(c / 101) % 2; pe += (c % 101) / 100;
+      });
+      if (n) { N += n; O += o; P += pe; gs.push([n, o - pe]); }
     }
-    if (gs.length >= 4) {
-      const dif = (O - P) / N;
-      let s2 = 0;
-      for (const [n, z] of gs) s2 += (z - n * dif) ** 2;
-      return { n: gs.length, over: O / N, esp: P / N, ep: Math.sqrt(s2) / N, sit };
+    return gs.length >= 4 ? fecharCal(N, O, P, gs) : null;
+  };
+  if (sit) {
+    const s0 = sit.q * 3 + sit.p;
+    if (sit.t != null && grade.length) {
+      const r1 = somar((s, m) => s === s0 && Math.abs(grade[m] - sit.t) <= 120);
+      if (r1) return { ...r1, sit, nivel: 1 };
     }
+    const r2 = somar((s) => s === s0);
+    if (r2) return { ...r2, sit, nivel: 2 };
   }
   let N = 0, O = 0, P = 0;
   const gs = [];
@@ -1154,10 +1169,16 @@ export function calJog(aid, k, semJogo, sit = null) {
     N += n; O += o; P += pe; gs.push([n, o - pe]);
   }
   if (gs.length < 4) return { n: gs.length };
-  const dif = (O - P) / N;
-  let s2 = 0;
-  for (const [n, z] of gs) s2 += (z - n * dif) ** 2;
-  return { n: gs.length, over: O / N, esp: P / N, ep: Math.sqrt(s2) / N, pouca: !!sit, pedida: sit };
+  return { ...fecharCal(N, O, P, gs), sit, nivel: 3 };
+}
+// rótulo do nível usado (título do +X pp e coluna da Casa × Painel)
+export function calJogOnde(c) {
+  const sTxt = (x) => `${x.q ? "em quadra" : "no banco"}, placar do time ${["até 6", "de 7 a 14", "15 ou mais"][x.p]}`;
+  const minTxt = (x) => `perto do min ${String(Math.round((x.t / 60) * 2) / 2).replace(".", ",")} (±2)`;
+  if (!c?.sit) return "jogo todo";
+  if (c.nivel === 1) return `${sTxt(c.sit)}, ${minTxt(c.sit)}`;
+  if (c.nivel === 2) return `${sTxt(c.sit)}, qualquer minuto${c.sit.t != null ? ` (menos de 4 jogos ${minTxt(c.sit)})` : ""}`;
+  return `jogo todo (menos de 4 jogos ${sTxt(c.sit)})`;
 }
 // "+5pp" discreto (verde = Over ganhou mais que o esperado, a justa dele fica baixa; vermelho = alta; apagado = acaso)
 export function calJogHtml(aid, k, semJogo, sit = null) {
@@ -1165,8 +1186,7 @@ export function calJogHtml(aid, k, semJogo, sit = null) {
   if (!c || c.over == null) return "";
   const dif = 100 * (c.over - c.esp), forte = Math.abs(c.over - c.esp) >= 2 * c.ep && Math.abs(dif) >= 2;
   const txt = Math.round(Math.abs(dif)) === 0 ? "0" : `${dif > 0 ? "+" : "−"}${Math.abs(dif).toFixed(0)}`;
-  const sTxt = (x) => `${x.q ? "em quadra" : "no banco"}, placar do time ${["até 6", "de 7 a 14", "15 ou mais"][x.p]}`;
-  const onde = c.sit ? `, só ${sTxt(c.sit)}` : c.pouca ? `, jogo todo (menos de 4 jogos ${sTxt(c.pedida)})` : ", jogo todo";
+  const onde = `, ${calJogOnde(c)}`;
   const tip = `Calibração dele em ${ESTATS.find((e) => e[0] === k)?.[1] ?? k} (${c.n} jogos desta temporada, sem este${onde}): Over contra a nossa justa ${Math.round(100 * c.over)}% × ${Math.round(100 * c.esp)}% esperado = ${txt} pp. + = a justa dele costuma ficar baixa; − = alta.${forte ? "" : " Apagado = dentro do acaso (2 erros-padrão)."}`;
   const cls = txt === "0" ? "muted" : dif > 0 ? "cal-over" : "cal-under";
   return `<span class="sim-cal ${cls}${forte ? "" : " cv-cal-fraco"}" title="${esc(tip)}">${txt}pp</span>`;
@@ -1208,7 +1228,7 @@ function tabelaTime(sigla, linhas, semBase, rel) {
   const pr = rel.p > 4;
   const corpo = linhas.map((p) => {
     const { j, b, x, quadra, mq, ins, cmin, mg } = p;
-    const sit = quadra == null || rel.fim ? null : { q: quadra ? 1 : 0, p: sitPlacar(mg) }; // calibração dele no momento atual
+    const sit = quadra == null || rel.fim ? null : { q: quadra ? 1 : 0, p: sitPlacar(mg), t: rel.t }; // calibração dele no momento atual
     const notaMin = cmin ? `<small style="color:${COR_O}" title="${esc(`quente em pontos (${cmin.faixa}) com o time ${cmin.est}: o técnico costuma deixar em quadra; ${b?.starter ? "titular" : "reserva"} nessa situação joga em média ${num(cmin.min)} min a mais que os companheiros (mesmo sinal em 3 testes)`)}">+${num(cmin.min)} min (quente, time ${cmin.est})</small>` : "";
     const pf = b?.pf ?? 0;
     const pfCor = pf >= 5 ? "var(--bad)" : pf >= 4 ? "var(--warn)" : "var(--ink-3)";
