@@ -7,7 +7,7 @@
 import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -89,6 +89,7 @@ async function carregarDados() {
   if (ST.dados) return ST.dados;
   const ler = (u) => (u.includes("/-.json") ? Promise.resolve({}) : fetch(u, { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}))); // insights antigos desligados (11/11)
   const [cm, ins, jog, pol, tim, cal, celulas, dd] = await Promise.all(["chance_minuto", "-", "-", "cenarios", "-", "calibra_justa", "calibracao/celulas", "caca_dd"].map((n) => ler(`data/padroes/${n}.json`)));
+  await tabelasPainel().catch(() => null); // calibração do jogador por jogo (o mesmo +X pp do Painel)
   return (ST.dados = { cm, ins, jog, pol, tim, cal, celulas, dd });
 }
 
@@ -128,12 +129,11 @@ function calibSituacao(cel, k, tit, dk, quadra, mg, t, aid, time) {
   const tm = tPl && tPl[4] >= 5 ? de(tPl, `${time}, ${dk ? "com" : "sem"} linha DK, placar ${["até 6", "7–14", "15+"][pl]}`) : de(tTudo, `${time}, ${dk ? "com" : "sem"} linha DK, qualquer placar`);
   return {
     liga: { n: v?.[0] ?? 0, over: (v?.[1] ?? 0) / 1000, esp: (v?.[2] ?? 0) / 1000, ep: (v?.[3] ?? 0) / 1000 },
-    // 29/11/2026 (usuário: "o pp do jogador nunca muda"): ele na situação de agora (quadra/banco × placar) se tiver 4+ jogos
-    // nela nesta temporada; senão o jogo todo, avisando
+    // 29/11/2026 (usuário: o pp do jogador pela situação e pelo minuto): o mesmo do Painel (calJog) — situação de agora perto
+    // deste minuto, senão a situação em qualquer minuto, senão o jogo todo (4+ jogos em cada nível)
     jog: (() => {
-      const s = cel.jogs?.[`${aid}|${k}|${quadra ? 1 : 0}|${pl}`];
-      return s && s[4] >= 4 ? de(s, `ele, nesta estatística, ${quadra ? "em quadra" : "no banco"}, placar ${["até 6", "7–14", "15+"][pl]}`)
-        : de(cel.jog?.[`${aid}|${k}`], `ele, nesta estatística, jogo todo — menos de 4 jogos ${quadra ? "em quadra" : "no banco"} com placar ${["até 6", "7–14", "15+"][pl]}`);
+      const c = calJog(aid, k, null, { q: quadra ? 1 : 0, p: pl, t });
+      return c && c.over != null ? { n: c.n, over: c.over, esp: c.esp, ep: c.ep, jogos: c.n, rot: `ele, nesta estatística, ${calJogOnde(c)}` } : null;
     })(),
     time: tm,
     tit, dk, quadra, pl, min: cel.grade[m] / 60,
