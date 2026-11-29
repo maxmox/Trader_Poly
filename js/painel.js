@@ -617,6 +617,8 @@ export function agoraDe(plays, aid, b, rel, st) {
 // peso do ritmo de hoje por estatística (K) e nível do ritmo contra a linha da DK. Ajustado em metade dos jogos e
 // medido na outra: viés médio por situação pontos 0,42 → 0,28, PRA 0,56 → 0,37, rebotes 0,12 → 0,08; com as estrelas
 // e as faltas (jogos com lesão provável fora do ajuste e do teste) pontos 0,21, PRA 0,29.
+// handicap do time (negativo = favorito); null sem linha
+export const handicapTime = (g, time) => (g.handicap == null ? null : time === g.casa ? g.handicap : -g.handicap);
 export function placarProj(g, time, mg, rel) {
   if (mg == null) return null;
   const h = g.handicap == null ? 0 : time === g.casa ? g.handicap : -g.handicap; // negativo = favorito
@@ -775,6 +777,20 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
       // pouco histórico 3,80 → 3,68, os outros 3,48 → 3,46. A conta sozinha já reagia ao Q1; a regra pura perdia dela.
       const mq1 = c && agora ? cal.tab.minutos_q1 : null;
       if (mq1) minResto = misturaQ1(mq1, j, !!box?.starter, rel.t, agora.jogou || min, minEsp, minResto, cap);
+      // 29/11/2026 (nba_pbp/cenario_vivo.py, pedido do usuário: ligar os minutos por cenário normal × blowout ao ao vivo): o que
+      // ainda sobrava de erro nos minutos que faltam, organizado pelo cenário de agora — fase × placar do time agora (≤5, 6–10,
+      // 11–15, 16+, com sinal) × papel (previsto < 18, < 28, 28+) × handicap (favorito/zebra 6+, parelho) — somado (encolhido),
+      // só para quem já entrou (a base só tem quem entrou). Reservas jogavam +2 a +3 min a mais no começo e no blowout. Fora da
+      // amostra (pares → ímpares / 2024-26 → 2026-27): erro quadrático dos minutos que faltam 17,41 → 16,80 / 16,79 → 16,14.
+      const cm2 = c && agora && (agora.jogou || min) > 0 ? cal.tab.cenario_min : null;
+      if (cm2 && rel.t >= cm2.t0 && rel.t < cm2.t1) {
+        const fz = cm2.fases.filter((x) => rel.t >= x).length, mgv = cal.mg ?? 0, a = Math.abs(mgv);
+        const pl = a <= cm2.placar[0] ? 0 : (a <= cm2.placar[1] ? 1 : a <= cm2.placar[2] ? 2 : 3) * (mgv >= 0 ? 1 : -1);
+        const pap = minEsp < cm2.papel[0] ? 0 : minEsp < cm2.papel[1] ? 1 : 2;
+        const hh = cal.h == null ? "?" : cal.h <= -cm2.hcap ? "fav" : cal.h >= cm2.hcap ? "zeb" : "par";
+        const dm = cm2.cel?.[`${fz}|${pl}|${pap}|${hh}`];
+        if (dm) minResto = Math.max(0, Math.min(cap, minResto + dm));
+      }
     }
   }
   const minAgora = minEsp * Math.min(1, rel.t / JOGO_S);
@@ -1077,7 +1093,7 @@ export function sinaisJogo(g, s, d) {
     if (!b || b.dnp || b.pf >= 6) continue;
     const minEsp = minEspDe(j);
     const mg = margemDe(j.time);
-    js.push({ j, b, mg, x: estimar(j, b, rel, ajusteQ4(minEsp, mg, rel, d.pol?.times?.[j.time]), agoraDe(s.plays || [], j.aid, b, rel, st), { tab: d.cal, pm: placarProj(g, j.time, mg, rel), mg: mg, rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] }) });
+    js.push({ j, b, mg, x: estimar(j, b, rel, ajusteQ4(minEsp, mg, rel, d.pol?.times?.[j.time]), agoraDe(s.plays || [], j.aid, b, rel, st), { tab: d.cal, pm: placarProj(g, j.time, mg, rel), mg: mg, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] }) });
   }
   const cen = cenarioTime(d.tim, rel, js.map(({ j, b, x }) => ({ aid: j.aid, time: j.time, tit: b.starter, est: x.est })));
   for (const { j, b, mg, x } of js) {
@@ -1405,7 +1421,7 @@ export function dadosJogo(g, s) {
     const ag = agoraDe(plays, j.aid, b, rel, st);
     const rot = rotacaoAgora(j, rel, ag);
     const rinfo = rotacaoInfo(j, rel, ag);
-    const x = estimar(j, b, rel, ajusteQ4(minEsp, margem, rel, PAINEL.pol?.times?.[j.time]), ag, { tab: PAINEL.cal, pm: placarProj(g, j.time, margem, rel), mg: margem, rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
+    const x = estimar(j, b, rel, ajusteQ4(minEsp, margem, rel, PAINEL.pol?.times?.[j.time]), ag, { tab: PAINEL.cal, pm: placarProj(g, j.time, margem, rel), mg: margem, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
     const quadra = st.type?.state === "in" && b ? emQuadra(plays, String(j.aid), b.starter).quadra : null;
     // minutos reais em cada quarto pelas substituições (soma conferida com o box: 161/161 a menos de 1 min, 08/11)
     const mq = b && st.type?.state !== "pre" ? segundosPorPeriodo(plays, String(j.aid), rel.fim ? null : { p: rel.p, resta: rel.p > 4 ? rel.resta : 720 * rel.p - rel.t }, b.starter).map((v) => v / 60) : null;
