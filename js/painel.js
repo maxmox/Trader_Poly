@@ -668,6 +668,31 @@ function celulaCal(cal, t, pm, me) {
 // Estimativa de um jogador: feito, deveria (ritmo normal × minutos jogados) e linha justa ao fim.
 // `agora` (agoraDe) liga a conta dos minutos que faltam pela rotação; `cal` = {tab: calibra_justa.json, pm: placarProj}
 // troca o ajuste antigo do Q4 pelos fatores calibrados. Sem eles, a conta antiga.
+// Grupo de incerteza dos minutos (29/11/2026, minutos_q1.py; base_viva.grupo_min_q1): titular novo = titular hoje e
+// < 30% de titular nos 10 jogos anteriores; papel mudando = previsto a 6+ min da média dos 8 recentes; pouco histórico
+// = < 5 jogos no time.
+export function grupoMinQ1(lim, j, starter, minEsp) {
+  if (starter && j.tit10 != null && j.tit10 < lim.tit10) return "titular novo";
+  const rec = j.recente?.media?.min;
+  if (rec != null && Math.abs(minEsp - rec) >= lim.papel) return "papel mudando";
+  if (j.n_time != null && j.n_time < lim.n_ant) return "pouco histórico";
+  return "outros";
+}
+// minutos que faltam: α·m + (1−α)·(o que ele jogou por quarto até agora × quartos que faltam, Q4 com peso_q[3])
+function misturaQ1(mq1, j, starter, t, jogou, minEsp, m, cap) {
+  const fase = t >= 720 && t < 1440 ? "Q2" : t === 1440 ? "int" : t > 1440 && t < 2160 ? "Q3" : null;
+  if (!fase) return m;
+  const a = mq1.fases?.[fase]?.[grupoMinQ1(mq1.lim, j, starter, minEsp)];
+  if (a == null || a >= 1) return m;
+  const taxa = jogou / (t / 720);
+  let falta = 0;
+  for (let k = 0; k < 4; k++) {
+    const fim = 720 * (k + 1);
+    if (t < fim) falta += (mq1.peso_q[k] * (fim - Math.max(720 * k, t))) / 720;
+  }
+  return Math.min(cap, a * m + (1 - a) * taxa * falta);
+}
+
 export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   const minEsp = minEspDe(j);
   const min = box?.min || 0;
@@ -744,6 +769,12 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
         else minResto = base > 0 ? m0 * (1 + (q4 / base) * (ajQ4 - 1)) : 0; // placar no Q4 só sobre a parte do Q4
         if (c && agora && rel.t % 720 !== 0) minResto = comFatores(minResto, agora.quadra ? 1 : 0);
       }
+      // 29/11/2026 (nba_pbp/minutos_q1.py, ideia do usuário): quem tem minutagem incerta tende a seguir o que o técnico já
+      // deu no jogo (4 min no Q1 → ~4 no Q2, ~4 no Q3, ~2 no Q4) → α·(esta conta) + (1−α)·(regra), α por grupo × fase
+      // (titular novo no Q3 0,3; pouco histórico 0,7; os outros 0,8–1). Base viva, ímpares: titular novo 4,17 → 3,99 min,
+      // pouco histórico 3,80 → 3,68, os outros 3,48 → 3,46. A conta sozinha já reagia ao Q1; a regra pura perdia dela.
+      const mq1 = c && agora ? cal.tab.minutos_q1 : null;
+      if (mq1) minResto = misturaQ1(mq1, j, !!box?.starter, rel.t, agora.jogou || min, minEsp, minResto, cap);
     }
   }
   const minAgora = minEsp * Math.min(1, rel.t / JOGO_S);
@@ -871,6 +902,22 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
     for (const k of ["pts", "reb", "ast", "tpm"]) {
       const e = est[k], f = ns[k]?.[box?.starter ? 1 : 0];
       if (e?.justa != null && f && e.fonte !== "DK" && j.edgely?.[k] != null) e.justa = e.feito + (e.justa - e.feito) * f;
+    }
+  }
+  // começo × fase, LIGA × JOGADOR (29/11/2026, nba_pbp/comeco_jogador.py; pedido do usuário: viés pequeno de jogador também
+  // conta, quem começa quente segue/explode): com todas as camadas acima a justa ainda ficava BAIXA para quem começa quente
+  // (final − justa pts +0,3 a +0,75, PRA +0,75 a +1,46). Fator sobre o que falta por começo (feito ÷ deveria: frio < 0,7,
+  // quente ≥ 1,3) × fase (12/18/24/30/36 min), da liga, e por cima o do jogador encolhido (K pelo teste para frente:
+  // aprende 2024-26, testa 2026-27; só nas estatísticas em que ganhou).
+  const c2 = c && rel.t >= 720 && min >= (cal.tab.comeco2?.min ?? 4) ? cal.tab.comeco2 : null;
+  if (c2) {
+    const fz = c2.fases.filter((x) => rel.t >= x).length;
+    for (const k of ["pts", "reb", "ast", "tpm"]) {
+      const e = est[k];
+      if (e?.justa == null || !e.deveria || e.justa - e.feito <= 0.05) continue;
+      const r = e.feito / e.deveria, b = r < c2.cortes[0] ? 0 : r >= c2.cortes[1] ? 2 : 1;
+      const f = (c2.liga?.[k]?.[fz]?.[b] ?? 1) * (c2.jogadores?.[j.aid]?.[k]?.[b] ?? 1);
+      e.justa = e.feito + (e.justa - e.feito) * f;
     }
   }
   // PRA calibrado = soma das três (foi assim que se mediu)
