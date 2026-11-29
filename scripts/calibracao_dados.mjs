@@ -93,6 +93,8 @@ ent.jog.forEach((j, i) => {
       if (x == null) continue;
       const o = x > 0 ? 1 : 0, pp = p[k][i * NM + m] / 1000, pl = est[i * NM + m] >> 1;
       somaAgr(`j|${j.a}|${k}`, j.g, i, o, pp);
+      // 29/11/2026 (usuário: o pp do jogador na Casa × Painel nunca mudava): ele na situação de agora — quadra/banco × placar
+      somaAgr(`s|${j.a}|${k}|${est[i * NM + m] & 1}|${pl}`, j.g, i, o, pp);
       somaAgr(`t|${j.tm}|${k}|${dk}|${pl}`, j.g, i, o, pp);
       somaAgr(`t|${j.tm}|${k}|${dk}|*`, j.g, i, o, pp);
     }
@@ -104,8 +106,8 @@ const fechar = (c) => {
   for (const [n, z] of c.g.values()) s2 += (z - n * dif) ** 2;
   return [c.pj.size, Math.round((1000 * c.o) / c.n), Math.round((1000 * c.p) / c.n), Math.round((1000 * Math.sqrt(s2)) / c.n), c.g.size];
 };
-const jogOut = {}, timeOut = {};
-for (const [chave, c] of Object.entries(agr)) (chave[0] === "j" ? jogOut : timeOut)[chave.slice(2)] = fechar(c);
+const jogOut = {}, timeOut = {}, jogSit = {};
+for (const [chave, c] of Object.entries(agr)) (chave[0] === "j" ? jogOut : chave[0] === "s" ? jogSit : timeOut)[chave.slice(2)] = fechar(c);
 const celOut = {};
 for (const [chave, arr] of Object.entries(cel)) {
   celOut[chave] = arr.map((c) => {
@@ -120,7 +122,8 @@ fs.writeFileSync(path.join(out, "celulas.json"), JSON.stringify({
   gerado: new Date().toISOString().slice(0, 16), grade: ent.grade, janela_s: JAN, dias: [ent.jog[0].d, ent.jog[ent.jog.length - 1].d],
   leia: "c[k|titular|linha DK|em quadra|placar 0:≤6 1:7–14 2:15+][momento] = [n jogadores-jogo, Over real ‰, esperado ‰, erro-padrão da diferença ‰ (por jogo)]",
   c: celOut,
-  jog: jogOut, time: timeOut,
+  jog: jogOut, time: timeOut, jogs: jogSit,
+  leia_js: "jogs[aid|k|em quadra 0/1|placar 0/1/2] = o mesmo do jog, só nos momentos dessa situação",
   leia_jt: "jog[aid|k] e time[time|k|linha DK|placar 0/1/2 ou *] = [n jogadores-jogo, Over real ‰, esperado ‰, erro-padrão ‰ por jogo, jogos], jogo todo",
 }));
 // Simulador (24/11/2026, pedido do usuário: ao lado da justa, só a calibração do JOGADOR = o nível "jog" acima, sem time

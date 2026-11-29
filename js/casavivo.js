@@ -128,7 +128,14 @@ function calibSituacao(cel, k, tit, dk, quadra, mg, t, aid, time) {
   const tm = tPl && tPl[4] >= 5 ? de(tPl, `${time}, ${dk ? "com" : "sem"} linha DK, placar ${["até 6", "7–14", "15+"][pl]}`) : de(tTudo, `${time}, ${dk ? "com" : "sem"} linha DK, qualquer placar`);
   return {
     liga: { n: v?.[0] ?? 0, over: (v?.[1] ?? 0) / 1000, esp: (v?.[2] ?? 0) / 1000, ep: (v?.[3] ?? 0) / 1000 },
-    jog: de(cel.jog?.[`${aid}|${k}`], "ele, nesta estatística"), time: tm,
+    // 29/11/2026 (usuário: "o pp do jogador nunca muda"): ele na situação de agora (quadra/banco × placar) se tiver 4+ jogos
+    // nela nesta temporada; senão o jogo todo, avisando
+    jog: (() => {
+      const s = cel.jogs?.[`${aid}|${k}|${quadra ? 1 : 0}|${pl}`];
+      return s && s[4] >= 4 ? de(s, `ele, nesta estatística, ${quadra ? "em quadra" : "no banco"}, placar ${["até 6", "7–14", "15+"][pl]}`)
+        : de(cel.jog?.[`${aid}|${k}`], `ele, nesta estatística, jogo todo — menos de 4 jogos ${quadra ? "em quadra" : "no banco"} com placar ${["até 6", "7–14", "15+"][pl]}`);
+    })(),
+    time: tm,
     tit, dk, quadra, pl, min: cel.grade[m] / 60,
   };
 }
