@@ -1085,12 +1085,14 @@ export { liberado, tipoMercado as tipoDoMercado, inicioDoJogo as inicioDoMercado
 //   PLANO=gratis     (opcional) plano grátis
 //   PROPLINE_KEY     (secret) chave do PropLine para /pl/vivo e /pl/escalacao (30/11/2026; ver o bloco PropLine)
 //   PL_TETO          (opcional) máximo de consultas do Worker ao PropLine por dia UTC (padrão 6000)
+//   PL_ACESSO        (secret, opcional) token do login do site (node scripts/acesso.mjs token): com ele, /pl/* só
+//                    responde a quem entrou no site (?acesso= ou cabeçalho X-Acesso, mandado por js/mercado.js)
 // KV: crie um namespace e ligue com o nome ENVIADOS (Settings → Bindings → KV).
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, X-Acesso",
 };
 const SITE_PADRAO = "https://maxmox.github.io/Trader_Poly";
 
@@ -1535,7 +1537,11 @@ export default {
       try { return json(await verificar(env, { preTrader: url.searchParams.get("pre") })); } catch (e) { return json({ erro: String(e.message || e) }, 500); }
     }
 
-    // PropLine: só as rotas fixas acima (cache + teto diário)
+    // PropLine: só as rotas fixas acima (cache + teto diário). 30/11/2026: com o secret PL_ACESSO, só para quem entrou no
+    // site (js/acesso.js gera o token a partir do usuário e da senha; js/mercado.js manda em ?acesso= ou no cabeçalho X-Acesso)
+    if (url.pathname.startsWith("/pl/") && env.PL_ACESSO && (url.searchParams.get("acesso") || request.headers.get("X-Acesso")) !== env.PL_ACESSO) {
+      return json({ erro: "acesso negado: entre no site" }, 401);
+    }
     if (url.pathname === "/pl/vivo" || url.pathname === "/pl/escalacao") {
       const r = await plBuscar(env, url.pathname.slice(4));
       return new Response(JSON.stringify(r), { status: r.erro ? 503 : 200, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
@@ -1543,7 +1549,7 @@ export default {
     if (url.pathname === "/pl/cota") {
       const u = await plContar(env);
       return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, teto_total: +(env.PL_TETO_TOTAL || 22000),
-        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, versao: "2026-11-30b" });
+        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-11-30c" });
     }
 
     const [, host, ...resto] = url.pathname.split("/");

@@ -34,7 +34,10 @@ export async function mercadoVivo() {
     const base = await relay();
     if (!base) { ST.erro = "sem relay configurado"; return ST.d; }
     try {
-      const r = await fetch(`${base}/pl/vivo`, { cache: "no-store" });
+      // 30/11/2026: token do login (js/acesso.js) — o Worker pede quando o secret PL_ACESSO está configurado. Vai no
+      // endereço (não em cabeçalho) para não exigir a consulta prévia de CORS: funciona também com o Worker antigo.
+      const ac = globalThis.TP_ACESSO ? await globalThis.TP_ACESSO.pronto : null;
+      const r = await fetch(`${base}/pl/vivo${ac?.token ? `?acesso=${ac.token}` : ""}`, { cache: "no-store" });
       const d = await r.json();
       if (d.erro) { ST.erro = d.erro; return ST.d; }
       ST.d = d; ST.erro = d.aviso || null; ST.em = Date.now();
