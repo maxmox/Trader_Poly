@@ -346,7 +346,10 @@ async function verificar(env, { minuto = new Date().getUTCMinutes(), preTrader =
 //   GET /pl/vivo       linha principal (Over/Under) da DK e da FanDuel em 8 mercados, todos os jogos da NBA de hoje (cache 10 s)
 //   GET /pl/escalacao  escalação oficial da NBA: titular / banco / inativo (cache 60 s)
 //   GET /pl/cota       consultas que o Worker fez hoje, o teto e o último contador da PropLine
-// Variáveis: PROPLINE_KEY (secret, obrigatória), PL_TETO (opcional, padrão 6000 consultas/dia do Worker).
+// Variáveis: PROPLINE_KEY (secret, obrigatória), PL_TETO (opcional, padrão 6000 consultas/dia do Worker),
+// PL_TETO_TOTAL (opcional, padrão 22000): para quando o contador OFICIAL do PropLine (X-Daily-Used, que soma o Worker e
+// a coleta do PC) chega nisso. A Cloudflare espalha as chamadas por várias instâncias (a memória de uma não vale para a
+// outra), então o teto que manda é o do contador oficial; o do Worker é só aproximado.
 const PL_BASE = "https://api.prop-line.com/v1/sports/basketball_nba";
 const PL_MERC = { player_points: "pts", player_rebounds: "reb", player_assists: "ast", player_threes: "tpm",
   player_points_rebounds_assists: "pra", player_points_rebounds: "pr", player_points_assists: "pa", player_rebounds_assists: "ra" };
@@ -390,9 +393,11 @@ function plCompactarEscalacao(x) {
 
 async function plContar(env) {
   const dia = new Date().toISOString().slice(0, 10);
-  if (plUso.dia !== dia) {
+  if (plUso.dia !== dia || Date.now() - (plUso.lido || 0) > 60e3) { // relê o KV a cada minuto (outras instâncias contam também)
     const kv = env.ENVIADOS ? JSON.parse((await env.ENVIADOS.get(`pl:uso:${dia}`)) || "null") : null;
-    plUso = kv && kv.dia === dia ? kv : { dia, n: 0, cab: null };
+    const base = plUso.dia === dia ? plUso : { dia, n: 0, cab: null };
+    plUso = kv && kv.dia === dia ? { ...base, n: Math.max(base.n, kv.n || 0), cab: Math.max(base.cab || 0, kv.cab || 0) || null } : base;
+    plUso.lido = Date.now();
   }
   return plUso;
 }
@@ -402,18 +407,25 @@ async function plBuscar(env, nome) {
   if (mem && Date.now() - mem.em < r.seg * 1000) return { ...mem.corpo, em: mem.em, cache: true };
   if (!env.PROPLINE_KEY) return { erro: "secret PROPLINE_KEY não configurado no Worker" };
   const uso = await plContar(env);
-  const teto = +(env.PL_TETO || 6000);
+  const teto = +(env.PL_TETO || 6000), tetoTotal = +(env.PL_TETO_TOTAL || 22000);
+  if (uso.cab != null && uso.cab >= tetoTotal) {
+    const aviso = `cota do PropLine em ${uso.cab} (teto ${tetoTotal}); volta às 21h de Brasília`;
+    return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso } : { erro: aviso };
+  }
   if (uso.n >= teto) return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: `teto diário do Worker (${teto}) atingido` } : { erro: `teto diário do Worker (${teto}) atingido` };
   uso.n++;
   let resp;
   try {
-    resp = await fetch(r.url, { headers: { "X-API-Key": env.PROPLINE_KEY, Accept: "application/json", "User-Agent": "trader-poly-worker" } });
+    resp = await fetch(r.url, { headers: { "X-API-Key": env.PROPLINE_KEY, Accept: "application/json", "User-Agent": "trader-poly-worker" },
+      cf: { cacheTtl: r.seg, cacheEverything: true } }); // se a Cloudflare guardar a resposta, as instâncias dividem o cache
   } catch (e) {
     return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: String(e.message || e) } : { erro: `PropLine fora do ar: ${e.message || e}` };
   }
   const cab = +resp.headers.get("X-Daily-Used");
-  if (cab) uso.cab = cab;
-  if (env.ENVIADOS && (uso.n % 10 === 1 || !resp.ok)) await env.ENVIADOS.put(`pl:uso:${uso.dia}`, JSON.stringify(uso), { expirationTtl: 3 * 86400 });
+  if (cab) uso.cab = Math.max(uso.cab || 0, cab);
+  uso.cf = resp.headers.get("cf-cache-status") || null;
+  // grava a cada consulta (o KV aceita 1 gravação por segundo por chave: se recusar, fica para a próxima)
+  if (env.ENVIADOS) { try { await env.ENVIADOS.put(`pl:uso:${uso.dia}`, JSON.stringify(uso), { expirationTtl: 3 * 86400 }); } catch { /* limite do KV */ } }
   if (!resp.ok) {
     const txt = (await resp.text()).slice(0, 200);
     return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: `PropLine ${resp.status}: ${txt}` } : { erro: `PropLine ${resp.status}: ${txt}` };
@@ -479,7 +491,8 @@ export default {
     }
     if (url.pathname === "/pl/cota") {
       const u = await plContar(env);
-      return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY });
+      return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, teto_total: +(env.PL_TETO_TOTAL || 22000),
+        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, versao: "2026-11-30b" });
     }
 
     const [, host, ...resto] = url.pathname.split("/");
