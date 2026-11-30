@@ -517,6 +517,8 @@ table.painel td.pmin b { font-size: 16px; }
 .pc-rg > span { white-space: nowrap; }
 .pc-rg.forte { color: var(--ouro); font-size: 11px; }
 .pc-rg.espera { color: var(--ink-3); font-weight: 600; }
+.pc-rg.aviso { color: var(--warn); }
+.al-rg.aviso { color: var(--warn); }
 .pc-rg small { font-size: 9px; color: var(--ink-3); font-weight: 600; white-space: normal; }
 .campeon-tab tr.rg-forte td { border-top: 3px solid var(--ouro); border-bottom: 3px solid var(--ouro); }
 .campeon-tab .pc-rg { font-size: 11px; margin-top: 2px; }
