@@ -5,6 +5,7 @@
 import { esc } from "./formato.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
+import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO } from "./mercado.js";
 
 export const ESTATS = [["pts", "PTS", "points"], ["reb", "REB", "rebounds"], ["ast", "AST", "assists"], ["tpm", "3PM", "threes"], ["pra", "PRA", "pra"]];
 const JOGO_S = 2880;
@@ -1138,6 +1139,8 @@ let PAINEL = { sel: null, sb: null, sum: null, pol: null, carregando: false };
 try { PAINEL.sel = localStorage.getItem("traderpoly.painel") || null; } catch { /* sem armazenamento */ }
 try { PAINEL.mup = localStorage.getItem("traderpoly.painel.mup") === "1"; } catch { PAINEL.mup = false; }
 try { PAINEL.ddTodos = localStorage.getItem("traderpoly.painel.ddtodos") === "1"; } catch { PAINEL.ddTodos = false; }
+// DK/FanDuel ao vivo embaixo da justa (30/11/2026, PropLine pelo Worker); ligado por padrão
+try { PAINEL.mkOn = localStorage.getItem("traderpoly.painel.mk") !== "0"; } catch { PAINEL.mkOn = true; }
 
 // ---------- matchup por posição e tipo (21/11/2026, pedido do usuário; nba_pbp/matchup_pos.py) ----------
 // Só um INDICADOR, ligado pelo botão "Matchup": quanto se espera que ele faça a mais/a menos que o normal dele por causa
@@ -1166,6 +1169,19 @@ function mupHtml(j) {
 const botaoMup = () => `<button type="button" class="btn-mup${PAINEL.mup ? " on" : ""}" data-mup title="Mostrar embaixo do nome o que o matchup (defesa × posição dele, por tipo) indica a mais/a menos que o normal. Não muda a justa.">Matchup ${PAINEL.mup ? "ligado" : "desligado"}</button>`;
 // chips 🎯 DD / 🧊 Under (27/11, usuário): ligado = todos os jogadores com chip aparecem (apagados até acender, os acesos em
 // destaque); desligado = só aparecem quando acendem
+const botaoMk = () => `<button type="button" class="btn-mup${PAINEL.mkOn ? " on" : ""}" data-mk title="Mostrar embaixo da linha justa a linha principal da DraftKings agora (ou da FanDuel, se a DK não tiver) e a chance do Over sem margem — pelo PropLine. Passe o mouse para ver as duas casas.">DK ao vivo ${PAINEL.mkOn ? "ligado" : "desligado"}</button>`;
+// linha do mercado embaixo da justa: DK (senão FD) · Over sem margem; seta quando a nossa justa passa da linha deles
+function mkCel(aid, k, justa) {
+  const pj = PAINEL.mkJ?.j?.[aid];
+  if (!pj) return "";
+  const ls = Object.keys(CASAS_MERCADO).map((c) => [c, semMargemLinha(pj[c]?.[k])]).filter(([, s]) => s);
+  if (!ls.length) return "";
+  const [c, s] = ls[0];
+  const tit = ls.map(([cc, ss]) => `${CASAS_MERCADO[cc]}: ${num(ss.L)} · Over ${Math.round(100 * ss.p)}% sem margem${ss.susp ? " (suspenso)" : ""}${ss.t ? ` · mudou às ${new Date(ss.t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}`).join(" | ");
+  const d = justa == null ? 0 : justa - s.L;
+  const cor = Math.abs(d) < 0.5 ? "var(--ink-3)" : d > 0 ? COR_O : COR_U;
+  return `<div class="pc-mk" title="${esc(tit)}. Seta: a nossa justa acima (azul) ou abaixo (laranja) da linha deles."><span style="color:${cor}">${Math.abs(d) < 0.5 ? "" : d > 0 ? "▲" : "▼"}</span>${CASAS_MERCADO[c]} ${num(s.L)} <small>${Math.round(100 * s.p)}%${s.susp ? " ⏸" : ""}</small></div>`;
+}
 const botaoDD = () => `<button type="button" class="btn-mup${PAINEL.ddTodos ? " on" : ""}" data-ddtodos title="Ligado: mostra todos os chips 🎯 DD / 🧊 Under do dia — os que ainda não acenderam ficam apagados e os acesos em destaque. Desligado: o chip só aparece quando acende.">Chips DD ${PAINEL.ddTodos ? "ligados" : "desligados"}</button>`;
 
 function quandoTxt(st) {
@@ -1269,7 +1285,7 @@ function celula(e, ins, aid, k, sit = null) {
   return `<td class="pc${forte ? " forte" : ""}" style="--cor:${cor}" ${alvo}>
     <div class="pc-top"><b class="pc-feito" style="color:${r == null ? "var(--ink)" : cor}">${e.feito}</b><span class="pc-dev">/ ${num(e.deveria)}</span></div>
     <div class="pbar" title="feito ÷ deveria: ${r == null ? "–" : num(r, 2)}"><i style="width:${larg}%;background:${cor}"></i><em></em></div>
-    <div class="pc-fim">${seta}<b>${num(e.justa)}</b>${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${insH}</td>`;
+    <div class="pc-fim">${seta}<b>${num(e.justa)}</b>${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa)}${insH}</td>`;
 }
 
 // minutos de um quarto: real / esperado antes do jogo; quarto encerrado com 2+ min de diferença ganha cor; o atual tem borda
@@ -1652,8 +1668,9 @@ export async function tabelasPainel() {
 // Simulador (18/11/2026, pedido do usuário): o MESMO quadro do Painel com um summary congelado num momento do jogo
 // (js/simulador.js monta o summary). Devolve o HTML, a lateral da rotação e o contexto (feito/justa/pré por jogador).
 export function painelCongelado(g, s) {
-  const antes = { parada: PAINEL.parada, rail: PAINEL.rail, ctx: PAINEL.ctx, gid: PAINEL.gid };
+  const antes = { parada: PAINEL.parada, rail: PAINEL.rail, ctx: PAINEL.ctx, gid: PAINEL.gid, mkJ: PAINEL.mkJ };
   PAINEL.parada = "quadro congelado";
+  PAINEL.mkJ = null; // o simulador não mostra o mercado de agora
   PAINEL.rail = "";
   try {
     const html = jogoHtml(g, s) + defesaHtml(g);
@@ -1697,14 +1714,21 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     const sumG = PAINEL.sum?.header?.id === g.id ? PAINEL.sum : null;
     PAINEL.parada = paradaDe(g.id, sumG?.header?.competitions?.[0]?.status, sumG?.plays);
     PAINEL.rail = "";
+    PAINEL.mkJ = PAINEL.mkOn ? linhasDoJogo(await mercadoVivo().catch(() => null), g) : null;
     const corpo = jogoHtml(g, sumG);
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
     ligarDetalhes(vivo);
     const bar = document.querySelector(".bar"); // a barra de jogos gruda logo abaixo do cabeçalho fixo do site
     if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
     for (const b of vivo.querySelectorAll("[data-mup]")) b.onclick = () => {
       PAINEL.mup = !PAINEL.mup;
       try { localStorage.setItem("traderpoly.painel.mup", PAINEL.mup ? "1" : "0"); } catch { /* sem armazenamento */ }
+      PAINEL.carregando = false;
+      mostrarPainel(el, dia, espn, false);
+    };
+    for (const b of vivo.querySelectorAll("[data-mk]")) b.onclick = () => {
+      PAINEL.mkOn = !PAINEL.mkOn;
+      try { localStorage.setItem("traderpoly.painel.mk", PAINEL.mkOn ? "1" : "0"); } catch { /* sem armazenamento */ }
       PAINEL.carregando = false;
       mostrarPainel(el, dia, espn, false);
     };

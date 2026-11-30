@@ -495,6 +495,9 @@ table.painel td.pmin b { font-size: 16px; }
 .pc-fim { font-family: var(--mono); font-size: 13px; white-space: normal; line-height: 1.35; }
 .pc-fim small { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
 .pc-fim .sim-cal { white-space: nowrap; }
+.pc-mk { font-family: var(--mono); font-size: 11px; color: var(--ink-2); white-space: nowrap; line-height: 1.3; }
+.pc-mk small { color: var(--ink-3); }
+.cv-mk { white-space: nowrap; line-height: 1.35; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); margin-right: 6px; vertical-align: middle; }
 .dot.on { background: var(--good); }
 table.painel td.pq0 { text-align: center; font-family: var(--mono); white-space: nowrap; min-width: 58px; }

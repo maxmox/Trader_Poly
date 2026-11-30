@@ -1,0 +1,102 @@
+// Linhas da DraftKings e da FanDuel AO VIVO (30/11/2026, PropLine Pro assinado pelo usuário) pelo Worker (/pl/vivo).
+// A chave do PropLine fica só no Worker (secret PROPLINE_KEY); o Worker guarda 10 s em memória e tem teto diário.
+// Aqui: busca (no máximo 1 vez a cada 12 s por aba), casa jogo e jogador, tira a margem e leva a chance do mercado
+// para outra linha (a da casa) com a dispersão do jogador — a mesma conta do pré-jogo (chanceLinhaPre), mas com o que
+// ele já fez: o mercado diz P(final > L_mercado); acha-se a média do que falta que reproduz isso e calcula-se a chance
+// na linha da casa. Só informa e compara: não muda a justa.
+import { nomeChave } from "./core.js";
+import { chanceAcima, phiDe } from "./painel.js";
+
+const NOMES = { // sigla da ESPN → nome do PropLine
+  ATL: "Atlanta Hawks", BOS: "Boston Celtics", BKN: "Brooklyn Nets", CHA: "Charlotte Hornets", CHI: "Chicago Bulls",
+  CLE: "Cleveland Cavaliers", DAL: "Dallas Mavericks", DEN: "Denver Nuggets", DET: "Detroit Pistons", GS: "Golden State Warriors",
+  HOU: "Houston Rockets", IND: "Indiana Pacers", LAC: "Los Angeles Clippers", LAL: "Los Angeles Lakers", MEM: "Memphis Grizzlies",
+  MIA: "Miami Heat", MIL: "Milwaukee Bucks", MIN: "Minnesota Timberwolves", NO: "New Orleans Pelicans", NY: "New York Knicks",
+  OKC: "Oklahoma City Thunder", ORL: "Orlando Magic", PHI: "Philadelphia 76ers", PHX: "Phoenix Suns", POR: "Portland Trail Blazers",
+  SAC: "Sacramento Kings", SA: "San Antonio Spurs", TOR: "Toronto Raptors", UTAH: "Utah Jazz", WSH: "Washington Wizards" };
+export const CASAS_MERCADO = { dk: "DK", fd: "FD" };
+const INTERVALO = 12e3;
+const ST = { relay: null, em: 0, d: null, erro: null, pedindo: null };
+
+async function relay() {
+  if (ST.relay != null) return ST.relay;
+  const cfg = await fetch(`data/config.json?t=${Date.now()}`, { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
+  let r = cfg.relay || "";
+  try { r = JSON.parse(localStorage.getItem("traderpoly.cfg") || "{}").relay || r; } catch { /* padrão */ }
+  return (ST.relay = r.replace(/\/$/, ""));
+}
+
+// {jogos:[{id, casa, fora, inicio, vivo, j:{nome:{id, time, dk:{k:[L, O, U, t, susp]}, fd:{…}}}}], em} ou null
+export async function mercadoVivo() {
+  if (ST.d && Date.now() - ST.em < INTERVALO) return ST.d;
+  if (ST.pedindo) return ST.pedindo;
+  ST.pedindo = (async () => {
+    const base = await relay();
+    if (!base) { ST.erro = "sem relay configurado"; return ST.d; }
+    try {
+      const r = await fetch(`${base}/pl/vivo`, { cache: "no-store" });
+      const d = await r.json();
+      if (d.erro) { ST.erro = d.erro; return ST.d; }
+      ST.d = d; ST.erro = d.aviso || null; ST.em = Date.now();
+    } catch (e) { ST.erro = String(e.message || e); }
+    return ST.d;
+  })();
+  try { return await ST.pedindo; } finally { ST.pedindo = null; }
+}
+export const erroMercado = () => ST.erro;
+
+// mapa aid → {dk, fd, id} do jogo g (análise do dia: g.casa/g.fora siglas, g.jogadores[{aid, nome}])
+export function linhasDoJogo(m, g) {
+  const ev = m?.jogos?.find((x) => x.casa === NOMES[g.casa] && x.fora === NOMES[g.fora]);
+  if (!ev) return null;
+  // a mesma pessoa pode vir com nomes diferentes por casa ("Cameron Johnson" na DK, "Cam Johnson" na FD): junta pelo id
+  const porId = new Map();
+  for (const v of Object.values(ev.j)) if (v.id) porId.set(v.id, { ...(porId.get(v.id) || {}), ...v, dk: { ...porId.get(v.id)?.dk, ...v.dk }, fd: { ...porId.get(v.id)?.fd, ...v.fd } });
+  const porNome = new Map(Object.entries(ev.j).map(([n, v]) => [nomeChave(n), v.id ? porId.get(v.id) : v]));
+  const out = {};
+  for (const j of g.jogadores || []) {
+    let v = porNome.get(nomeChave(j.nome));
+    if (!v) { // apelido/sufixo: mesmo sobrenome e mesma inicial, único no jogo
+      const p = String(j.nome).split(" "), sob = nomeChave(p.slice(1).join(" ")), ini = nomeChave(p[0])[0];
+      const cand = [...porNome.entries()].filter(([n]) => sob.length >= 4 && n.endsWith(sob) && n[0] === ini);
+      if (cand.length === 1) v = cand[0][1];
+    }
+    if (v) out[j.aid] = v;
+  }
+  return { ev, j: out };
+}
+
+// chance do Over sem margem numa linha do mercado: [L, O, U, t, susp] → {L, p, t, susp}
+export function semMargemLinha(x) {
+  if (!x || !(x[1] > 1) || !(x[2] > 1)) return null;
+  const p = (1 / x[1]) / (1 / x[1] + 1 / x[2]);
+  return { L: x[0], p, t: x[3], susp: !!x[4] };
+}
+
+// leva P(final > Lm) = p para a linha L: acha a média do que falta (μ) que reproduz p com a dispersão dele e
+// calcula P(final > L). k = pts/reb/ast/tpm/pra; combos (pr/pa/ra) com φ fixo (passado em phiFix).
+export function chanceNaLinha(tab, aid, k, t, feito, Lm, p, L, phiFix = null) {
+  if (!(p > 0 && p < 1) || Lm == null || L == null) return null;
+  const phi = (mu) => phiFix ?? phiDe(tab, k, t, mu, aid);
+  const falta = (x) => Math.floor(x - feito) + 1;
+  if (Math.abs(L - Lm) < 1e-9) return { over: p, under: 1 - p, push: 0, mu: null };
+  if (falta(Lm) <= 0) return null; // a linha do mercado já foi batida: nada a transportar
+  let lo = 0.02, hi = Math.max(5, 3 * (Lm - feito) + 5);
+  for (let it = 0; it < 50; it++) {
+    const mid = (lo + hi) / 2;
+    if (chanceAcima(mid, phi(mid), falta(Lm)) < p) lo = mid; else hi = mid;
+  }
+  const mu = (lo + hi) / 2, ph = phi(mu);
+  const over = chanceAcima(mu, ph, falta(L));
+  const push = Number.isInteger(L) ? Math.max(0, chanceAcima(mu, ph, L - feito) - over) : 0;
+  return { over, under: Math.max(0, 1 - over - push), push, mu };
+}
+
+// texto curto "DK 24,5 · 52%" (Over sem margem) e idade
+const num = (v, c = 1) => (v == null || !Number.isFinite(v) ? "–" : Number(v).toFixed(c).replace(".", ","));
+export function rotuloLinha(casa, x) {
+  const s = semMargemLinha(x);
+  if (!s) return "";
+  const idade = s.t ? Math.round((Date.now() - s.t) / 1000) : null;
+  return `${CASAS_MERCADO[casa]} ${num(s.L)} · ${Math.round(100 * s.p)}%${s.susp ? " (susp.)" : ""}${idade != null && idade > 600 ? ` · ${Math.round(idade / 60)} min` : ""}`;
+}

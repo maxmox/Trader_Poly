@@ -1083,6 +1083,8 @@ export { liberado, tipoMercado as tipoDoMercado, inicioDoJogo as inicioDoMercado
 //   SITE_URL         (opcional) padrão https://maxmox.github.io/Trader_Poly
 //   GH_TOKEN         (secret, opcional) dispara a publicação do site a cada 10 min (ver dispararPublicacao)
 //   PLANO=gratis     (opcional) plano grátis
+//   PROPLINE_KEY     (secret) chave do PropLine para /pl/vivo e /pl/escalacao (30/11/2026; ver o bloco PropLine)
+//   PL_TETO          (opcional) máximo de consultas do Worker ao PropLine por dia UTC (padrão 6000)
 // KV: crie um namespace e ligue com o nome ENVIADOS (Settings → Bindings → KV).
 
 const CORS = {
@@ -1388,6 +1390,90 @@ async function verificar(env, { minuto = new Date().getUTCMinutes(), preTrader =
   return resumo;
 }
 
+// ===== PropLine (30/11/2026): linhas da DraftKings e da FanDuel AO VIVO para o Painel e o Casa × Painel =====
+// A chave fica no secret PROPLINE_KEY (nunca no site, que é público). Rotas FIXAS (quem chama não escolhe parâmetro),
+// cache curto em memória e TETO DIÁRIO de consultas no KV, para o endereço público do Worker não gastar a cota
+// (Pro: 25.000/dia, zera 00:00 UTC = 21h de Brasília; a coleta do PC usa a mesma cota):
+//   GET /pl/vivo       linha principal (Over/Under) da DK e da FanDuel em 8 mercados, todos os jogos da NBA de hoje (cache 10 s)
+//   GET /pl/escalacao  escalação oficial da NBA: titular / banco / inativo (cache 60 s)
+//   GET /pl/cota       consultas que o Worker fez hoje, o teto e o último contador da PropLine
+// Variáveis: PROPLINE_KEY (secret, obrigatória), PL_TETO (opcional, padrão 6000 consultas/dia do Worker).
+const PL_BASE = "https://api.prop-line.com/v1/sports/basketball_nba";
+const PL_MERC = { player_points: "pts", player_rebounds: "reb", player_assists: "ast", player_threes: "tpm",
+  player_points_rebounds_assists: "pra", player_points_rebounds: "pr", player_points_assists: "pa", player_rebounds_assists: "ra" };
+const PL_CASAS = { draftkings: "dk", fanduel: "fd" };
+const PL_ROTAS = {
+  vivo: { seg: 10, url: `${PL_BASE}/odds?markets=${Object.keys(PL_MERC).join(",")}&bookmakers=${Object.keys(PL_CASAS).join(",")}`, compactar: plCompactarVivo },
+  escalacao: { seg: 60, url: `${PL_BASE}/lineups`, compactar: plCompactarEscalacao },
+};
+const plMem = {}; // por isolate: { rota: { em, corpo } }
+let plUso = { dia: "", n: 0, cab: null };
+
+// odds americanas → decimais
+const plDec = (a) => (a == null ? null : a > 0 ? +(1 + a / 100).toFixed(4) : +(1 + 100 / -a).toFixed(4));
+// só a linha principal de cada jogador × mercado × casa: [linha, Over, Under (decimais), última mudança (ms)]
+function plCompactarVivo(eventos) {
+  const jogos = [];
+  for (const e of eventos || []) {
+    const j = {};
+    for (const b of e.bookmakers || []) {
+      const casa = PL_CASAS[b.key];
+      if (!casa) continue;
+      for (const m of b.markets || []) {
+        const k = PL_MERC[m.key];
+        if (!k || (m.line_type && m.line_type !== "main") || m.period) continue;
+        const ov = (m.outcomes || []).find((o) => o.name === "Over"), un = (m.outcomes || []).find((o) => o.name === "Under");
+        if (!ov || !un || ov.point == null) continue;
+        const nome = ov.description || un.description;
+        const p = (j[nome] ||= { id: ov.player_id || null, time: ov.player_team || null });
+        const t = Date.parse(ov.last_change_at || m.last_update || "") || null;
+        (p[casa] ||= {})[k] = [ov.point, plDec(ov.price), plDec(un.price), t, m.suspended_at ? 1 : 0];
+      }
+    }
+    jogos.push({ id: e.id, casa: e.home_team, fora: e.away_team, inicio: e.commence_time, vivo: !!e.live, j });
+  }
+  return { jogos };
+}
+function plCompactarEscalacao(x) {
+  return { jogos: (x?.games || []).map((g) => ({ id: g.event_id, data: g.game_date, times: (g.teams || []).map((t) => ({
+    sigla: t.team_abbr, status: t.status, em: t.updated_at, j: (t.players || []).map((p) => [p.player_name, p.role, p.status, p.position, p.player_id]) })) })) };
+}
+
+async function plContar(env) {
+  const dia = new Date().toISOString().slice(0, 10);
+  if (plUso.dia !== dia) {
+    const kv = env.ENVIADOS ? JSON.parse((await env.ENVIADOS.get(`pl:uso:${dia}`)) || "null") : null;
+    plUso = kv && kv.dia === dia ? kv : { dia, n: 0, cab: null };
+  }
+  return plUso;
+}
+async function plBuscar(env, nome) {
+  const r = PL_ROTAS[nome];
+  const mem = plMem[nome];
+  if (mem && Date.now() - mem.em < r.seg * 1000) return { ...mem.corpo, em: mem.em, cache: true };
+  if (!env.PROPLINE_KEY) return { erro: "secret PROPLINE_KEY não configurado no Worker" };
+  const uso = await plContar(env);
+  const teto = +(env.PL_TETO || 6000);
+  if (uso.n >= teto) return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: `teto diário do Worker (${teto}) atingido` } : { erro: `teto diário do Worker (${teto}) atingido` };
+  uso.n++;
+  let resp;
+  try {
+    resp = await fetch(r.url, { headers: { "X-API-Key": env.PROPLINE_KEY, Accept: "application/json", "User-Agent": "trader-poly-worker" } });
+  } catch (e) {
+    return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: String(e.message || e) } : { erro: `PropLine fora do ar: ${e.message || e}` };
+  }
+  const cab = +resp.headers.get("X-Daily-Used");
+  if (cab) uso.cab = cab;
+  if (env.ENVIADOS && (uso.n % 10 === 1 || !resp.ok)) await env.ENVIADOS.put(`pl:uso:${uso.dia}`, JSON.stringify(uso), { expirationTtl: 3 * 86400 });
+  if (!resp.ok) {
+    const txt = (await resp.text()).slice(0, 200);
+    return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: `PropLine ${resp.status}: ${txt}` } : { erro: `PropLine ${resp.status}: ${txt}` };
+  }
+  const corpo = r.compactar(await resp.json());
+  plMem[nome] = { em: Date.now(), corpo };
+  return { ...corpo, em: plMem[nome].em };
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -1435,6 +1521,16 @@ export default {
     if (url.pathname === "/verificar") {
       // ?pre=NOME verifica o pré-jogo só desse trader; sem isso, todos (ou o rodízio no plano grátis)
       try { return json(await verificar(env, { preTrader: url.searchParams.get("pre") })); } catch (e) { return json({ erro: String(e.message || e) }, 500); }
+    }
+
+    // PropLine: só as rotas fixas acima (cache + teto diário)
+    if (url.pathname === "/pl/vivo" || url.pathname === "/pl/escalacao") {
+      const r = await plBuscar(env, url.pathname.slice(4));
+      return new Response(JSON.stringify(r), { status: r.erro ? 503 : 200, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+    if (url.pathname === "/pl/cota") {
+      const u = await plContar(env);
+      return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY });
     }
 
     const [, host, ...resto] = url.pathname.split("/");
