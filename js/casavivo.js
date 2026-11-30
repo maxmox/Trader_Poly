@@ -8,7 +8,7 @@ import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, nivelEV } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, nivelEV, regrasFD, regraBadge, ritmoRegra } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -254,6 +254,7 @@ function jogoHtml(g, s, linhas, d) {
   // ordem: maior EV (padrão), maior diferença justa − linha ou nome
   const cmp = { ev: (a, b) => evMax(b) - evMax(a) || Math.abs(b.dif) - Math.abs(a.dif), evm: (a, b) => evMerc(b) - evMerc(a) || evMax(b) - evMax(a), dif: (a, b) => Math.abs(b.dif) - Math.abs(a.dif), nome: (a, b) => a.r.j.nome.localeCompare(b.r.j.nome) || a.r.k.localeCompare(b.r.k) }[ORDEM] || ((a, b) => evMax(b) - evMax(a));
   const ok = rows.filter((w) => !w.fora).map((w) => ({ ...w, dif: w.justa - w.r.L })).sort(cmp);
+  let temRegra = false;
   const fora = rows.filter((w) => w.fora);
   const corpo = ok.map(({ r, feito, justa, dif, sn, ch, evO, evU, cb, mk }) => {
     const { b, ag } = est.get(r.j.aid);
@@ -276,7 +277,13 @@ function jogoHtml(g, s, linhas, d) {
     const uMs = vivoJ ? Math.max(0, ...(r.k === "pra" ? ["pra"] : r.ks).map((k) => ult?.[String(r.j.aid)]?.[k] || 0)) : 0;
     const ue = uMs ? Math.round((agoraMs - uMs) / 1000) : null, segura = ue != null && ue <= 30;
     const nivel = !vivoJ || segura ? 0 : nivelEV(evm);
-    const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
+    // regras refinadas (30/11): a mesma situação do Painel, com a odd DESTA casa (o teste foi com a da FD)
+    const xx = est.get(r.j.aid)?.x;
+    const me = xx?.minEsp || minEspDe(r.j), jog = ag?.jogou ?? b?.min ?? 0;
+    const rg = vivoJ && ag && (r.ks.length === 1 || r.k === "pra") && r.O && r.U ? regrasFD({ k: r.k, evO, evU, O: r.O, U: r.U, t: rel.t, quadra: !!ag.quadra, tit: !!b?.starter, feito, L: r.L, me,
+      ritmo: ritmoRegra(feito, r.j.linhas?.[{ pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" }[r.k]]?.l, jog, me), rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura }) : null;
+    if (rg) temRegra = true;
+    const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", rg?.pega ? `rg${rg.forte ? " rg-forte" : ""}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
     const evTxt = `${ladoO ? "Over" : "Under"} ${evm >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * evm))}%`;
     const corEv = ladoO ? "var(--good)" : "var(--bad)";
     const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`
@@ -287,7 +294,7 @@ function jogoHtml(g, s, linhas, d) {
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
       <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa)} <span class="muted">± ${num(ch.dp)}</span>${sinal}</td>
       <td class="n"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b></td>
-      <td class="n">${chanceHtml(ch, evO, evU)}${evBadge}${suspeito ? `<br><small style="color:var(--warn)" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto demais: confira rotação e notícia</small>` : ""}</td>
+      <td class="n">${chanceHtml(ch, evO, evU)}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${suspeito ? `<br><small style="color:var(--warn)" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto demais: confira rotação e notícia</small>` : ""}</td>
       <td class="n cv-mk">${mercadoHtml(mk, r)}</td>
       <td class="n cv-cal">${calibHtml(cb)}</td></tr>`;
   }).join("");
@@ -296,6 +303,7 @@ function jogoHtml(g, s, linhas, d) {
   return { melhor, html: `<div class="panel"><p style="margin:0 0 6px">${placarHtml(g, s)}${linhas[0]?.em ? ` <span class="muted">· odds das ${hhmm(Math.min(...linhas.map((r) => r.em || Date.now())))}</span>` : ""}</p>
     ${idade > VELHA_MIN && st?.type?.state === "in" ? `<p class="banner">Odds capturadas há ${idade} min — o jogo andou desde então. Capture de novo.</p>` : ""}
     ${ok.length ? `<div class="tbl-wrap"><table class="props-tab campeon-tab"><thead><tr><th>Jogador</th><th class="n">Casa<small>linha · Mais / Menos</small></th><th class="n">Linha justa<small>Painel, agora</small></th><th class="n">Justa − linha</th><th class="n">Chance · valor<small>lado de maior valor esperado com a odd da casa</small></th><th class="n" title="Linha principal da DraftKings (DK) e da FanDuel (FD) agora, pelo PropLine: linha · chance do Over sem margem. Embaixo, a chance dessas casas levada à linha da SUA casa (com o que ele já fez e a dispersão dele) e o EV da sua odd por essa chance: verde = EV ≥ 5%. Se a sua casa está atrasada em relação à DK/FD, aparece aqui.">Mercado ao vivo<small>DK / FD · EV da sua odd pelo mercado</small></th><th class="n" title="Over real contra a linha justa × esperado pelo modelo, nesta temporada, em pp: do jogador (nesta estatística, jogo todo), do time dele (mesma estatística, linha DK e placar) e da liga na situação de agora (papel, linha DK, quadra/banco, placar, minuto). Verde = a justa costuma ficar baixa (Over); vermelho = alta (Under); apagado = dentro do acaso. Passe o mouse na célula para os números.">Calibração<small>jogador · time · liga (pp)</small></th></tr></thead><tbody>${corpo}</tbody></table></div>` : ""}
+    ${temRegra ? `<p class="hint cv-regras">📐 <b>regra +X%</b> = a linha cumpre uma regra refinada que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos; EV ≥ 6% no lado); 🔥 e contorno dourado = ROI acima de 27%. <b>As regras se sobrepõem</b>: a mesma aposta costuma cumprir mais de uma (ex.: "Q3–Q4 + titular em quadra" e "só no Q4") — os ROIs não se somam, vale o da mais forte. Aqui o EV é com a odd desta casa; o teste foi com a da FD. Passe o mouse no selo para ver cada regra.</p>` : ""}
     ${fora.length ? `<p class="muted">Sem conta: ${fora.map((w) => `${esc(w.r.j.nome)} ${NOME_K[w.r.k]} (${w.fora})`).join(" · ")}</p>` : ""}</div>` };
 }
 
