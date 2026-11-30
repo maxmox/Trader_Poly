@@ -23,6 +23,14 @@ const P = await import(pathToFileURL(path.join(SITE, "js/painel.js")));
 await P.tabelasPainel();
 
 const idx = JSON.parse(fs.readFileSync(path.join(SITE, "data/padroes/sim/indice.json"), "utf8"));
+// 30/11/2026: justa MISTA com a FD/DK (a mesma do Simulador): linhas de cada momento em <dados>/sim_mercado (sim_mercado.py;
+// no site vão cifradas). Sem o arquivo, fica a nossa justa sozinha.
+const MERC = process.env.SIM_MERCADO || "C:/Users/caval/nba_pbp_dados/sim_mercado";
+const mercDia = new Map();
+const mercDe = (data) => {
+  if (!mercDia.has(data)) { const f = path.join(MERC, `${data}.json`); mercDia.set(data, fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null); }
+  return mercDia.get(data);
+};
 const cont = {};
 const LIN = [];
 let jogos = 0;
@@ -39,7 +47,9 @@ for (const q of idx.jogos) {
   jogos++;
   const fin = P.lerBox(s);
   for (const m of MOMENTOS) {
+    P.mercadoSim(mercDe(q.data)?.[q.id]?.[m.k] ?? null);
     const r = P.painelCongelado(g, congelar(s, m));
+    P.mercadoSim(null);
     for (const [aid, j] of Object.entries(r.ctx.jogadores)) {
       const b = fin[aid];
       if (!b || b.dnp) continue;

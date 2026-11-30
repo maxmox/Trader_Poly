@@ -5,7 +5,7 @@
 import { esc } from "./formato.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
-import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO } from "./mercado.js";
+import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, justaMista } from "./mercado.js";
 
 export const ESTATS = [["pts", "PTS", "points"], ["reb", "REB", "rebounds"], ["ast", "AST", "assists"], ["tpm", "3PM", "threes"], ["pra", "PRA", "pra"]];
 const JOGO_S = 2880;
@@ -322,6 +322,12 @@ export function minutosQuarto(j) {
 // metade): erro 3,42 min × 3,66 da conta por quarto; o viés (em quadra −1 a −2 min, no banco +1) quase some.
 const COEF_ROT = [[0.55, 0.66], [0.55, 0.64], [0.14, 0.26], [0.01, 0.08]]; // [em quadra, no banco] por quarto
 const K_ROT = 3;
+// 30/11/2026 (estudo da justa × FanDuel ao vivo, nba_pbp/justa_mercado.py): no Q4 NO BANCO a conta usava só os jogos
+// parecidos (sentado há tanto tempo neste minuto) sem puxar — com 1–2 jogos assim (quase sempre blowout) dava ~0 min
+// (15% dos titulares no banco no começo do Q4; real ~3 min; Jokic −10 aos 40 min: 0,1 previsto, jogou 12). Agora puxa para
+// a conta por quarto com n/(n+2). Ajustado em 2024-26, testado em 2026-27: erro² dos minutos no Q4 5,1 → 4,8; contra a FD,
+// titular no banco no Q4 perdia +0,132 de log-loss → +0,018.
+const K_ROT_Q4_BANCO = 2;
 const sobreS = (h, a, b) => { let s = 0; for (let i = 0; i + 1 < h.length; i += 2) s += Math.max(0, Math.min(h[i + 1], b) - Math.max(h[i], a)); return s / 60; };
 function estadoH(h, t) {
   let ant = 0;
@@ -461,7 +467,7 @@ export function minRestoRotacao(j, rel, agora, minEsp, base) {
   const B = den ? num / den : A;
   const ate = (pesos.reduce((s, w, i) => s + w * sobreS(hist[i], 0, t), 0) / W) * esc;
   const c = COEF_ROT[q][agora.quadra ? 0 : 1];
-  const v = (q < 3 ? (n * B + K_ROT * A) / (n + K_ROT) : B) + c * (agora.jogou - ate);
+  const v = (q < 3 ? (n * B + K_ROT * A) / (n + K_ROT) : agora.quadra ? B : (n * B + K_ROT_Q4_BANCO * A) / (n + K_ROT_Q4_BANCO)) + c * (agora.jogou - ate);
   return { min: Math.max(0, Math.min(v, (2880 - t) / 60)), n: Math.round(n * 10) / 10 };
 }
 
@@ -791,6 +797,15 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
         const hh = cal.h == null ? "?" : cal.h <= -cm2.hcap ? "fav" : cal.h >= cm2.hcap ? "zeb" : "par";
         const dm = cm2.cel?.[`${fz}|${pl}|${pap}|${hh}`];
         if (dm) minResto = Math.max(0, Math.min(cap, minResto + dm));
+      }
+      // 30/11/2026 (nba_pbp/prorrogacao.py; estudo × FanDuel): a linha da casa conta a prorrogação e a conta parava no fim do
+      // tempo normal (teto `cap`) → soma, sem o teto, os minutos de prorrogação esperados = P(prorrogação | tempo, |placar|)
+      // × minutos que quem está assim (em quadra/banco × titular) joga na prorrogação. Do 2º tempo em diante.
+      const po = c && agora ? cal.tab.prorrogacao : null;
+      if (po) {
+        const tb = po.tb.filter((x) => rel.t >= x).length - 1, ab = po.ab.filter((x) => Math.abs(cal.mg ?? 0) >= x).length - 1;
+        const pr = tb >= 0 ? po.p?.[tb]?.[ab] : null, mo = tb >= 0 ? po.m?.[tb]?.[agora.quadra ? 1 : 0]?.[tit] : null;
+        if (pr && mo) minResto += pr * mo;
       }
     }
   }
@@ -1172,7 +1187,7 @@ const botaoMup = () => `<button type="button" class="btn-mup${PAINEL.mup ? " on"
 const botaoMk = () => `<button type="button" class="btn-mup${PAINEL.mkOn ? " on" : ""}" data-mk title="Mostrar embaixo da linha justa a linha principal da DraftKings agora (ou da FanDuel, se a DK não tiver) e a chance do Over sem margem — pelo PropLine. Passe o mouse para ver as duas casas.">DK ao vivo ${PAINEL.mkOn ? "ligado" : "desligado"}</button>`;
 // linha do mercado embaixo da justa: DK (senão FD) · Over sem margem; seta quando a nossa justa passa da linha deles
 function mkCel(aid, k, justa) {
-  const pj = PAINEL.mkJ?.j?.[aid];
+  const pj = PAINEL.mkOn ? PAINEL.mkJ?.j?.[aid] : null;
   if (!pj) return "";
   const ls = Object.keys(CASAS_MERCADO).map((c) => [c, semMargemLinha(pj[c]?.[k])]).filter(([, s]) => s);
   if (!ls.length) return "";
@@ -1272,6 +1287,13 @@ export function calJogHtml(aid, k, semJogo, sit = null) {
 }
 
 // célula de uma estatística: feito grande, deveria pequeno, barra do ritmo e a linha justa × pré-jogo
+// número da justa; mista (com a FD/DK) = sublinhado pontilhado e a conta no título
+export function justaB(e) {
+  if (!e?.mk) return `<b>${num(e?.justa)}</b>`;
+  const m = e.mk;
+  const t = `Linha justa mista: nossa ${num(e.nossa)} com a ${CASAS_MERCADO[m.casa]} ${num(m.L)} (Over ${Math.round(100 * m.pc)}% sem margem). Na linha ${num(m.L)}: nossa ${Math.round(100 * m.pn)}%, ${CASAS_MERCADO[m.casa]} ${Math.round(100 * m.pc)}% → mista ${Math.round(100 * m.p)}% (peso da nossa ${num(Math.max(0, m.w), 2)}).`;
+  return `<b class="pc-mista" title="${esc(t)}">${num(e.justa)}</b>`;
+}
 function celula(e, ins, aid, k, sit = null) {
   const alvo = `data-aid="${aid}" data-k="${k}" title="clique para registrar uma entrada"`;
   if (e.deveria == null) return `<td class="pc" ${alvo}><b class="pc-feito">${e.feito}</b></td>`;
@@ -1285,7 +1307,7 @@ function celula(e, ins, aid, k, sit = null) {
   return `<td class="pc${forte ? " forte" : ""}" style="--cor:${cor}" ${alvo}>
     <div class="pc-top"><b class="pc-feito" style="color:${r == null ? "var(--ink)" : cor}">${e.feito}</b><span class="pc-dev">/ ${num(e.deveria)}</span></div>
     <div class="pbar" title="feito ÷ deveria: ${r == null ? "–" : num(r, 2)}"><i style="width:${larg}%;background:${cor}"></i><em></em></div>
-    <div class="pc-fim">${seta}<b>${num(e.justa)}</b>${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa)}${insH}</td>`;
+    <div class="pc-fim">${seta}${justaB(e)}${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa)}${insH}</td>`;
 }
 
 // minutos de um quarto: real / esperado antes do jogo; quarto encerrado com 2+ min de diferença ganha cor; o atual tem borda
@@ -1410,6 +1432,36 @@ function paradaDe(id, st, plays) {
 
 // A conta do jogo por jogador (justa, minutos, rotação, quadra/banco, cenário): a MESMA para o quadro do Painel, o
 // Simulador e a aba Celular (28/11/2026) — as duas telas mostram sempre o mesmo número
+// 30/11/2026 (pedido do usuário; nba_pbp/mistura_mercado.py, mercado.js justaMista): a linha justa passa a ser a MISTA com a
+// FanDuel (senão a DK) ao vivo — no Painel, Celular, Casa × Painel e Simulador. Onde a FD acerta mais (regime estável, Q4,
+// jogador no banco, ela bem acima de nós) ela pesa mais; logo depois de um lance dele ou com a linha velha (a casa não
+// mudou o preço depois do lance) pesa a nossa. Fica só a nossa sem linha da casa, suspensa, já batida, fora do tempo
+// normal ou fora do jogo. e.nossa guarda a nossa justa; e.mk o que entrou na mistura (casa, linha, chances, peso).
+// fonte = linhas do jogador (mercado ao vivo, {fd, dk}) ou, no Simulador, {k: [casa 0 FD/1 DK, L, chance, velha, recente]}.
+const MK_PRE = { pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" };
+export function misturarEst(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim = false) {
+  if (!tab?.mistura_mercado || !fonte || !b || !ag || rel.p < 1 || rel.p > 4) return;
+  for (const [k] of ESTATS) {
+    const e = x.est[k];
+    if (!e || e.justa == null) continue;
+    let lm = null;
+    if (sim) {
+      const v = fonte[k];
+      if (v && !(e.feito > v[1])) lm = { casa: v[0] ? "dk" : "fd", L: v[1], pc: v[2], velha: !!v[3], recente: !!v[4] };
+    } else lm = linhaParaMistura(fonte, k, e.feito, ult?.[String(j.aid)]?.[k], agoraMs);
+    if (!lm) continue;
+    const r = justaMista(tab, j.aid, rel.t, k, e, { quadra: !!ag.quadra, tit: !!b.starter, mg, pre: j.linhas?.[MK_PRE[k]] ?? null }, lm);
+    if (r) { e.nossa = e.justa; e.justa = r.justa; e.mk = r; }
+  }
+}
+// Simulador: linhas da casa no momento do quadro (data/padroes/sim/mercado/<data>.enc, decifradas com o login)
+export function mercadoSim(m) { PAINEL.mkSim = m || null; }
+// Celular e outras telas: busca o mercado ao vivo do jogo para a justa mista (o Painel faz isso em mostrarPainel)
+export async function atualizarMercado(g) {
+  PAINEL.mkJ = linhasDoJogo(await mercadoVivo().catch(() => null), g);
+  return PAINEL.mkJ;
+}
+
 export function dadosJogo(g, s) {
   PAINEL.gid = g.id; // calibração do jogador ao lado da justa: sem este jogo
   const comp = s?.header?.competitions?.[0];
@@ -1427,6 +1479,9 @@ export function dadosJogo(g, s) {
   const chance = Object.fromEntries([g.fora, g.casa].map((t) => [t, chanceAgora(PAINEL.cm, rel, margemDe(t), hTime(t))]));
   const lista = [];
   const quentes = quentesDoJogo(g, box);
+  const fonteMk = (aid) => (PAINEL.mkSim ? PAINEL.mkSim[aid] ?? PAINEL.mkSim[String(aid)] : PAINEL.mkJ?.j?.[aid]);
+  const vivo = st.type?.state === "in" || !!PAINEL.mkSim;
+  const ult = vivo && !PAINEL.mkSim && PAINEL.mkJ ? ultimosLances(plays) : null, agoraMs = Date.now();
   for (const j of g.jogadores) {
     const b = box[j.aid];
     vistos.add(String(j.aid));
@@ -1438,6 +1493,7 @@ export function dadosJogo(g, s) {
     const rot = rotacaoAgora(j, rel, ag);
     const rinfo = rotacaoInfo(j, rel, ag);
     const x = estimar(j, b, rel, ajusteQ4(minEsp, margem, rel, PAINEL.pol?.times?.[j.time]), ag, { tab: PAINEL.cal, pm: placarProj(g, j.time, margem, rel), mg: margem, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
+    if (vivo) misturarEst(PAINEL.cal, x, j, b, rel, ag, margem, fonteMk(j.aid), ult, agoraMs, !!PAINEL.mkSim);
     const quadra = st.type?.state === "in" && b ? emQuadra(plays, String(j.aid), b.starter).quadra : null;
     // minutos reais em cada quarto pelas substituições (soma conferida com o box: 161/161 a menos de 1 min, 08/11)
     const mq = b && st.type?.state !== "pre" ? segundosPorPeriodo(plays, String(j.aid), rel.fim ? null : { p: rel.p, resta: rel.p > 4 ? rel.resta : 720 * rel.p - rel.t }, b.starter).map((v) => v / 60) : null;
@@ -1473,7 +1529,8 @@ function jogoHtml(g, s) {
       minAgora: +x.minAgora.toFixed(1), minResto: +x.minResto.toFixed(1), minEsp: +(x.minEsp || 0).toFixed(1), pf: b?.pf ?? 0, tit: !!b?.starter,
       quadra, naoEntrou: !!b?.naoEntrou, fga: contHoje[String(j.aid)]?.fga ?? 0, tpa: contHoje[String(j.aid)]?.tpa ?? 0, fta: contHoje[String(j.aid)]?.fta ?? 0,
       rf: hv?.rf ?? null, rp: hv?.rp ?? null, rank: estrelasDe(g)[j.aid] ?? null, conf: j.min_conf ?? null, pos: j.pos ?? null,
-      est: Object.fromEntries(ESTATS.map(([k]) => [k, { feito: x.est[k].feito, justa: x.est[k].justa == null ? null : +x.est[k].justa.toFixed(2), pre: x.est[k].pre ?? null, deveria: x.est[k].deveria == null ? null : +x.est[k].deveria.toFixed(2) }])),
+      est: Object.fromEntries(ESTATS.map(([k]) => [k, { feito: x.est[k].feito, justa: x.est[k].justa == null ? null : +x.est[k].justa.toFixed(2), pre: x.est[k].pre ?? null, deveria: x.est[k].deveria == null ? null : +x.est[k].deveria.toFixed(2),
+        ...(x.est[k].mk ? { nossa: +x.est[k].nossa.toFixed(2), mk: { casa: x.est[k].mk.casa, L: x.est[k].mk.L, pc: +x.est[k].mk.pc.toFixed(3), w: +x.est[k].mk.w.toFixed(2) } } : {}) }])),
     }])),
   };
   const siglas = [g.fora, g.casa];
@@ -1714,7 +1771,7 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     const sumG = PAINEL.sum?.header?.id === g.id ? PAINEL.sum : null;
     PAINEL.parada = paradaDe(g.id, sumG?.header?.competitions?.[0]?.status, sumG?.plays);
     PAINEL.rail = "";
-    PAINEL.mkJ = PAINEL.mkOn ? linhasDoJogo(await mercadoVivo().catch(() => null), g) : null;
+    PAINEL.mkJ = linhasDoJogo(await mercadoVivo().catch(() => null), g); // sempre: a justa mista usa (o botão só mostra a linha)
     const corpo = jogoHtml(g, sumG);
     vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
     ligarDetalhes(vivo);

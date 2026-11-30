@@ -6,7 +6,7 @@
 import { esc } from "./formato.js";
 import {
   ESTATS, dadosJogo, chipsJogador, cenarioJogo, tabelasPainel, horaAnalise, seloMin, confMin, paradaDe, quandoPainel,
-  rotacaoChip, ddTodosLigado, alternarDDTodos,
+  rotacaoChip, ddTodosLigado, alternarDDTodos, atualizarMercado,
 } from "./painel.js";
 
 const num = (v, c = 1) => (v == null || !isFinite(v) ? "–" : Number(v).toFixed(c).replace(".", ","));
@@ -59,7 +59,7 @@ function celEst(e, k, nome, vivo) {
   const d = e.justa - e.pre;
   const seta = e.pre == null || Math.abs(d) < Math.max(0.5, 0.04 * e.pre) ? "" : d > 0 ? '<i class="up">▲</i>' : '<i class="dn">▼</i>';
   const pre = e.pre == null ? "" : `<small class="cel-pre">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small>`;
-  return `<div class="cel-e${cls}"><small>${nome}</small>${vivo ? `<b class="cel-f">${e.feito}</b>` : ""}<span class="cel-j">${seta}${num(e.justa)}</span>${pre}</div>`;
+  return `<div class="cel-e${cls}"><small>${nome}</small>${vivo ? `<b class="cel-f">${e.feito}</b>` : ""}<span class="cel-j${e.mk ? " pc-mista" : ""}">${seta}${num(e.justa)}</span>${pre}</div>`;
 }
 
 // o texto dos chips (no celular não há title ao passar o mouse): lista no detalhe do cartão
@@ -166,6 +166,8 @@ export async function mostrarCelular(el, dia, espn, forcar = false) {
       try { CEL.sum = await espn(`/summary?event=${g.id}`); } catch { if (CEL.sum?.header?.id !== g.id) CEL.sum = null; }
     }
     const sumG = CEL.sum?.header?.id === g.id ? CEL.sum : null;
+    // 30/11/2026: linha justa mista com a FD/DK ao vivo (a mesma do Painel): busca o mercado só com o jogo rolando
+    if (sumG?.header?.competitions?.[0]?.status?.type?.state === "in") await atualizarMercado(g).catch(() => null);
     CEL.parada = paradaDe(g.id, sumG?.header?.competitions?.[0]?.status, sumG?.plays);
     const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     // o redesenho a cada 30 s não pode jogar a tela para o topo nem a faixa de jogos para o começo

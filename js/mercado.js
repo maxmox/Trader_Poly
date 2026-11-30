@@ -5,7 +5,7 @@
 // ele já fez: o mercado diz P(final > L_mercado); acha-se a média do que falta que reproduz isso e calcula-se a chance
 // na linha da casa. Só informa e compara: não muda a justa.
 import { nomeChave } from "./core.js";
-import { chanceAcima, phiDe } from "./painel.js";
+import { chanceAcima, chanceLinha, phiDe } from "./painel.js";
 
 const NOMES = { // sigla da ESPN → nome do PropLine
   ATL: "Atlanta Hawks", BOS: "Boston Celtics", BKN: "Brooklyn Nets", CHA: "Charlotte Hornets", CHI: "Chicago Bulls",
@@ -102,4 +102,79 @@ export function rotuloLinha(casa, x) {
   if (!s) return "";
   const idade = s.t ? Math.round((Date.now() - s.t) / 1000) : null;
   return `${CASAS_MERCADO[casa]} ${num(s.L)} · ${Math.round(100 * s.p)}%${s.susp ? " (susp.)" : ""}${idade != null && idade > 600 ? ` · ${Math.round(idade / 60)} min` : ""}`;
+}
+
+// ---------- Linha justa MISTA com o mercado ao vivo (30/11/2026; nba_pbp/mistura_mercado.py) ----------
+// Pedido do usuário: a mistura da nossa conta com a FanDuel (senão a DK) vira a linha justa do Painel, da Casa × Painel e
+// do Simulador; onde a FD discorda muito e acerta mais, ela vira a referência. Estudo (269 jogos de 2026-27, sem as
+// linhas já batidas): a FD ganha da nossa no regime estável (+0,011 de log-loss com o último lance há 2 min+), no Q4 e com
+// o jogador no banco; a nossa ganha logo depois de um lance (≤ 30 s) e quando a casa não mudou o preço depois do último
+// lance dele (linha velha: real 62% × FD 49%). A mistura (pesos por estatística, fase, quadra/banco × titular, linha
+// velha, lance recente e discordância grande) ganha da FD sozinha nas duas metades dos jogos (+0,0044).
+const RECENTE_S = 60;
+
+// hora (ms) do último lance que mexeu em cada estatística de cada jogador (mesma leitura do contarAte): {aid: {pts, …}}
+export function ultimosLances(plays) {
+  const out = {};
+  const marca = (id, ks, ms) => { const o = (out[id] ??= {}); for (const k of ks) o[k] = Math.max(o[k] || 0, ms); };
+  for (const p of plays || []) {
+    const ms = Date.parse(p.wallclock || "");
+    const ids = (p.participants || []).map((x) => x.athlete?.id).filter(Boolean);
+    if (!ms || !ids.length) continue;
+    const tipo = p.type?.text || "";
+    if (/turnover/i.test(tipo)) continue;
+    if (/free throw/i.test(tipo)) {
+      if (p.scoringPlay) marca(ids[0], ["pts", "pra"], ms);
+    } else if (p.shootingPlay) {
+      if (p.scoringPlay) {
+        marca(ids[0], p.scoreValue === 3 ? ["pts", "tpm", "pra"] : ["pts", "pra"], ms);
+        if (ids[1] && /assist/i.test(p.text || "")) marca(ids[1], ["ast", "pra"], ms);
+      }
+    } else if (/rebound/i.test(tipo)) marca(ids[0], ["reb", "pra"], ms);
+  }
+  return out;
+}
+
+// linha da casa para a mistura: FD (mais líquida), senão DK; fica de fora suspensa, sem odds ou já batida (feito > L).
+// velha = a casa não mudou o preço depois do último lance dele nesta estatística; recente = esse lance há ≤ 60 s.
+export function linhaParaMistura(mk, k, feito, ultimo, agora) {
+  for (const casa of ["fd", "dk"]) {
+    const s = semMargemLinha(mk?.[casa]?.[k]);
+    if (!s || s.susp || feito > s.L) continue;
+    return { casa, L: s.L, pc: s.p, velha: !!(ultimo && s.t && s.t < ultimo), recente: !!(ultimo && agora - ultimo <= RECENTE_S * 1000) };
+  }
+  return null;
+}
+
+// chance mista no Over da linha da casa: logit p = logit pc + a·fa + (g·fg)·(logit pn − logit pc) (mistura_mercado.py)
+export function pMista(bl, casa, f) {
+  const c = bl?.[casa];
+  if (!c) return null;
+  const lg = (p) => { p = Math.min(0.995, Math.max(0.005, p)); return Math.log(p / (1 - p)); };
+  const z0 = lg(f.pc), d = lg(f.pn) - z0;
+  const fk = bl.ks.slice(1).map((kk) => (f.k === kk ? 1 : 0));
+  let fz = 0;
+  for (let i = 0; i < bl.fases.length; i++) if (f.t >= bl.fases[i]) fz = i;
+  const e = (f.quadra ? "q" : "b") + (f.tit ? "t" : "r");
+  const fa = [1, ...fk, f.velha ? 1 : 0, f.recente ? 1 : 0];
+  const fg = [1, ...fk, ...bl.fases.slice(1).map((_, i) => (fz === i + 1 ? 1 : 0)), ...bl.estados.slice(1).map((x) => (x === e ? 1 : 0)),
+    f.velha ? 1 : 0, f.recente ? 1 : 0, d < -1 ? 1 : 0, d > 1 ? 1 : 0];
+  const a = fa.reduce((s, v, i) => s + v * (c.a[i] ?? 0), 0), w = fg.reduce((s, v, i) => s + v * (c.g[i] ?? 0), 0);
+  return { p: 1 / (1 + Math.exp(-(z0 + a + w * d))), w };
+}
+
+// justa mista: a média do que falta que reproduz a chance mista na linha da casa, com a NOSSA conta de chance (dispersão,
+// recalibração e fase) — assim as chances em qualquer outra linha saem da mesma justa. e = {feito, justa} (a nossa);
+// ctx = {quadra, tit, mg, pre} (o mesmo da chanceLinha); lm = linhaParaMistura(...). Devolve {justa, p, pn, w, casa, L, pc}.
+export function justaMista(tab, aid, t, k, e, ctx, lm) {
+  if (!tab?.mistura_mercado || !lm || e?.justa == null) return null;
+  const feito = e.feito ?? 0, resto = Math.max(e.justa - feito, 0);
+  const pOver = (r) => { const c = chanceLinha(tab, aid, t, [[k, r]], feito, lm.L, ctx); return c.push > 0 && c.push < 1 ? c.over / (1 - c.push) : c.over; };
+  const pn = pOver(resto);
+  const m = pMista(tab.mistura_mercado, lm.casa, { pc: lm.pc, pn, k, t, quadra: ctx?.quadra, tit: ctx?.tit, velha: lm.velha, recente: lm.recente });
+  if (!m) return null;
+  let lo = 0, hi = Math.max(3 * resto, lm.L - feito) + 6;
+  if (pOver(hi) < m.p) return null;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (pOver(mid) < m.p) lo = mid; else hi = mid; }
+  return { justa: feito + (lo + hi) / 2, p: m.p, pn, w: m.w, casa: lm.casa, L: lm.L, pc: lm.pc };
 }

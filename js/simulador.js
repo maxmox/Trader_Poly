@@ -7,7 +7,7 @@
 // jogo (as republicações com o jogo rolando já tinham linha ao vivo). O lance a lance da ESPN é cortado no momento e o
 // box é refeito por ele (contarAte bate com o box em 310/312; minutos pelas substituições). Fica neste navegador.
 import { esc } from "./formato.js";
-import { ESTATS, lerBox, tabelasPainel, painelCongelado, ligarDetalhes, chanceJusta, calJog, calJogHtml, ddRecalSim } from "./painel.js";
+import { ESTATS, lerBox, tabelasPainel, painelCongelado, ligarDetalhes, chanceJusta, calJog, calJogHtml, ddRecalSim, mercadoSim } from "./painel.js";
 import { contarAte, segundosPorPeriodo, tempoDe } from "./jogada.js";
 
 export const MOMENTOS = [
@@ -144,6 +144,12 @@ async function diaSim(data) {
   if (!S.dias.has(data)) S.dias.set(data, await json(`data/padroes/sim/${data}.json`));
   return S.dias.get(data);
 }
+// 30/11/2026: linhas da FD/DK nos momentos do quadro (nba_pbp/sim_mercado.py), cifradas — abrem com o login
+async function mercadoDia(data) {
+  if (!S.merc) S.merc = new Map();
+  if (!S.merc.has(data)) S.merc.set(data, globalThis.TP_ACESSO ? await globalThis.TP_ACESSO.decifrar(`data/padroes/sim/mercado/${data}.enc`).catch(() => null) : null);
+  return S.merc.get(data);
+}
 async function summary(id) {
   if (!S.sums.has(id)) S.sums.set(id, await S.espn(`/summary?event=${id}`));
   return S.sums.get(id);
@@ -184,6 +190,7 @@ async function abrir(q) {
   let dia, s;
   try {
     [dia, s] = await Promise.all([diaSim(q.data), summary(q.id), tabelasPainel()]);
+    S.mercQ = (await mercadoDia(q.data))?.[q.id]?.[q.m] ?? null;
   } catch (e) {
     area.innerHTML = `<p class="erro">Não consegui carregar o jogo (${esc(e.message)}). Tente sortear de novo.</p>`;
     return true;
@@ -193,7 +200,9 @@ async function abrir(q) {
   if (!g) { S.incompleto.add(q.id); return false; }
   const m = MOM[q.m];
   const sc = congelar(s, m);
-  const r = painelCongelado(g, sc);
+  mercadoSim(S.mercQ); // justa mista com a linha da FD/DK daquele momento
+  let r;
+  try { r = painelCongelado(g, sc); } finally { mercadoSim(null); }
   const comp = s.header.competitions[0];
   S.q = { ...q, g, m, r, ctx: r.ctx, final: lerBox(s), placarFinal: Object.fromEntries(comp.competitors.map((c) => [c.team.abbreviation, c.score])), ot: (comp.status?.period || 4) > 4 };
   S.slots = STAKES.map(() => ({ aid: "", k: "pts", lado: "", palp: "", L: null }));

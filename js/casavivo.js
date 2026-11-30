@@ -7,8 +7,8 @@
 import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
-import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO } from "./mercado.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime } from "./painel.js";
+import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -173,6 +173,17 @@ function mercadoHtml(mk, r) {
   return `${lin}<br><span title="chance da DK/FD levada à linha ${num(r.L)} da sua casa">${over ? "Mais" : "Menos"} ${Math.round(100 * p)}%</span> · <b style="color:${ev >= 0.05 ? "var(--good)" : ev > 0 ? cor : "var(--ink-3)"}">EV ${ev > 0 ? "+" : "−"}${Math.round(Math.abs(100 * ev))}%</b>`;
 }
 
+// justa (mista com a FD/DK quando houve mistura: sublinhado pontilhado e a conta no título; combos = soma)
+function justaTxt(r, x, justa) {
+  const ms = r.ks.map((k) => x?.est?.[k]).filter((e) => e?.mk);
+  const e1 = r.ks.length === 1 || r.k === "pra" ? x?.est?.[r.k] : null;
+  if (!ms.length && !e1?.mk) return `<b>${num(justa)}</b>`;
+  const m = e1?.mk;
+  const t = m ? `Linha justa mista: nossa ${num(e1.nossa)} com a ${CASAS_MERCADO[m.casa]} ${num(m.L)} (Over ${Math.round(100 * m.pc)}% sem margem); na linha deles nossa ${Math.round(100 * m.pn)}% → mista ${Math.round(100 * m.p)}%.`
+    : `Soma das justas mistas (${ms.map((e) => `${CASAS_MERCADO[e.mk.casa]} ${num(e.mk.L)}`).join(", ")}); nossa sozinha ${num(r.ks.reduce((s2, k) => s2 + (x.est[k].nossa ?? x.est[k].justa), 0))}.`;
+  return `<b class="pc-mista" title="${esc(t)}">${num(justa)}</b>`;
+}
+
 function jogoHtml(g, s, linhas, d) {
   const mkJ = d.mv ? linhasDoJogo(d.mv, g) : null; // DK/FanDuel ao vivo (PropLine pelo Worker)
   const comp = s?.header?.competitions?.[0];
@@ -183,10 +194,15 @@ function jogoHtml(g, s, linhas, d) {
   const margem = (t) => (comp ? placar[t] - (Object.entries(placar).find(([x]) => x !== t)?.[1] ?? 0) : null);
   const est = new Map();
   const quentes = quentesDoJogo(g, box);
+  // 30/11/2026: linha justa MISTA com a FD/DK ao vivo (painel.js misturarEst), a mesma do Painel; o EV sai dela
+  const vivoJ = st?.type?.state === "in";
+  const ult = vivoJ && mkJ ? ultimosLances(s?.plays || []) : null, agoraMs = Date.now();
   for (const j of g.jogadores) {
     const b = box[j.aid];
     const ag = agoraDe(s?.plays || [], j.aid, b, rel, st);
-    est.set(j.aid, { b, ag, x: estimar(j, b, rel, ajusteQ4(minEspDe(j), margem(j.time), rel, d.pol?.times?.[j.time]), ag, { tab: d.cal, pm: placarProj(g, j.time, margem(j.time), rel), mg: margem(j.time), h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] }) });
+    const x = estimar(j, b, rel, ajusteQ4(minEspDe(j), margem(j.time), rel, d.pol?.times?.[j.time]), ag, { tab: d.cal, pm: placarProj(g, j.time, margem(j.time), rel), mg: margem(j.time), h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
+    if (vivoJ) misturarEst(d.cal, x, j, b, rel, ag, margem(j.time), mkJ?.j?.[j.aid], ult, agoraMs);
+    est.set(j.aid, { b, ag, x });
   }
   const ddF = d.dd?.j ? ddFotos(s?.plays || [], rel) : null; // chips de double-double (fim do Q1 e intervalo)
   let sinais = [];
@@ -257,7 +273,7 @@ function jogoHtml(g, s, linhas, d) {
       <td class="n">${r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
-      <td class="n"><b>${num(justa)}</b> <span class="muted">± ${num(ch.dp)}</span>${sinal}</td>
+      <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa)} <span class="muted">± ${num(ch.dp)}</span>${sinal}</td>
       <td class="n"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b></td>
       <td class="n">${chanceHtml(ch, evO, evU)}${suspeito ? `<br><small style="color:var(--warn)" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto demais: confira rotação e notícia</small>` : ""}</td>
       <td class="n cv-mk">${mercadoHtml(mk, r)}</td>
