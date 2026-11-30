@@ -8,7 +8,7 @@ import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, nivelEV } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -196,7 +196,7 @@ function jogoHtml(g, s, linhas, d) {
   const quentes = quentesDoJogo(g, box);
   // 30/11/2026: linha justa MISTA com a FD/DK ao vivo (painel.js misturarEst), a mesma do Painel; o EV sai dela
   const vivoJ = st?.type?.state === "in";
-  const ult = vivoJ && mkJ ? ultimosLances(s?.plays || []) : null, agoraMs = Date.now();
+  const ult = vivoJ ? ultimosLances(s?.plays || []) : null, agoraMs = Date.now(); // também para o "lance dele há ≤ 30 s" do destaque
   for (const j of g.jogadores) {
     const b = box[j.aid];
     const ag = agoraDe(s?.plays || [], j.aid, b, rel, st);
@@ -268,14 +268,26 @@ function jogoHtml(g, s, linhas, d) {
     // dava 70% de chance em média e acertou 37%; Jarace/Quenton Jackson +57–61% com minutos incertos): sem verde, com aviso
     const evm = Math.max(evO ?? -9, evU ?? -9);
     const suspeito = evm >= EV_SUSPEITO;
-    const forte = evm >= 0.05 && !suspeito && cm?.n !== 2;
-    return `<tr${forte ? ' style="background:var(--good-bg)"' : cm?.n === 2 ? ' class="min-incerto"' : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${sub}</td>
+    // 30/11/2026 (pedido do usuário: "quando a linha estiver nos critérios das estratégias acenda o highlight igual ao
+    // Painel"): EV real (justa mista) com a odd da casa ≥ 10% / 15% / 20% (★), verde = Over, vermelho = Under (tracejado:
+    // o Under não se confirmou no teste contra a FD). Lance dele há ≤ 30 s nesta estatística = a casa segura a aposta:
+    // sem destaque, ⏳ (como no Painel). Substitui o fundo verde antigo de EV ≥ 5%.
+    const ladoO = (evO ?? -9) >= (evU ?? -9);
+    const uMs = vivoJ ? Math.max(0, ...(r.k === "pra" ? ["pra"] : r.ks).map((k) => ult?.[String(r.j.aid)]?.[k] || 0)) : 0;
+    const ue = uMs ? Math.round((agoraMs - uMs) / 1000) : null, segura = ue != null && ue <= 30;
+    const nivel = !vivoJ || segura ? 0 : nivelEV(evm);
+    const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
+    const evTxt = `${ladoO ? "Over" : "Under"} ${evm >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * evm))}%`;
+    const corEv = ladoO ? "var(--good)" : "var(--bad)";
+    const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`
+      : vivoJ && segura && evm >= 0.10 ? `<div class="pc-ev espera" title="Lance dele há ${ue} s nesta estatística: a casa segura a aposta por alguns segundos; espere.">⏳ ${evTxt}</div>` : "";
+    return `<tr${cls ? ` class="${cls}"` : ""}${nivel ? ` style="--evc:${corEv}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${sub}</td>
       <td class="n">${r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
       <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa)} <span class="muted">± ${num(ch.dp)}</span>${sinal}</td>
       <td class="n"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b></td>
-      <td class="n">${chanceHtml(ch, evO, evU)}${suspeito ? `<br><small style="color:var(--warn)" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto demais: confira rotação e notícia</small>` : ""}</td>
+      <td class="n">${chanceHtml(ch, evO, evU)}${evBadge}${suspeito ? `<br><small style="color:var(--warn)" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto demais: confira rotação e notícia</small>` : ""}</td>
       <td class="n cv-mk">${mercadoHtml(mk, r)}</td>
       <td class="n cv-cal">${calibHtml(cb)}</td></tr>`;
   }).join("");

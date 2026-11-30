@@ -594,7 +594,24 @@ export function chanceJusta(aid, t, k, e, L, ctx = null) {
 // margem da DK (101 mil linhas; EV ≥ 5% do modelo: rebotes Under −7,6%, pontos −0,6%) — a linha é ~mediana e a DK já
 // precifica a forma. Então, pré-jogo, a chance vem da DK: na mesma linha = odd sem margem dela; noutra linha = média que
 // reproduz a chance da DK na linha dela, levada à linha da casa com a dispersão.
+// 30/11/2026 (alertas de todos os jogos): a correção da fase chama esta conta a cada chance ao vivo, e a inversão da justa
+// mista pede ~100 chances por estatística com os MESMOS argumentos aqui (não dependem do que falta) — 91% do tempo do
+// Painel. Guardada por tabela: o resultado é idêntico, ~10× mais rápido.
+const MEMO_PRE = new WeakMap();
 export function chanceLinhaPre(tab, aid, k, Ldk, pOverDk, L) {
+  if (Ldk == null || pOverDk == null || !(pOverDk > 0 && pOverDk < 1)) return null;
+  if (!tab || typeof tab !== "object") return chanceLinhaPre0(tab, aid, k, Ldk, pOverDk, L);
+  let m = MEMO_PRE.get(tab);
+  if (!m) MEMO_PRE.set(tab, (m = new Map()));
+  const ch = `${aid}|${k}|${Ldk}|${pOverDk}|${L}`;
+  let v = m.get(ch);
+  if (v === undefined) {
+    if (m.size > 20000) m.clear();
+    m.set(ch, (v = chanceLinhaPre0(tab, aid, k, Ldk, pOverDk, L)));
+  }
+  return v && { ...v };
+}
+function chanceLinhaPre0(tab, aid, k, Ldk, pOverDk, L) {
   const falta = (x) => Math.floor(x) + 1;
   const phi = (mu) => phiDe(tab, k, 0, mu, aid);
   if (Ldk == null || pOverDk == null || !(pOverDk > 0 && pOverDk < 1)) return null;
@@ -1190,12 +1207,14 @@ const botaoMk = () => `<button type="button" class="btn-mup${PAINEL.mkOn ? " on"
 // Sem destaque quando a linha não pega (a casa não mudou o preço depois do último lance dele, ou o lance foi há ≤ 30 s:
 // a casa segura a aposta). Teste contra a FD (269 jogos, preço 30 s depois): Over com EV ≥ 10% +16% a +28% conforme a
 // estatística; Under ≈ 0 (por isso o Under fica tracejado: "não validado").
+// faixas do destaque (as mesmas no Painel, Celular, Casa × Painel e nos alertas): 10% / 15% / 20% (★)
+export const nivelEV = (ev) => (ev >= 0.20 ? 3 : ev >= 0.15 ? 2 : ev >= 0.10 ? 1 : 0);
 export function evFD(e) {
   const m = e?.mk;
   if (!m || m.evO == null) return null;
   const lado = m.evO >= m.evU ? "O" : "U", ev = lado === "O" ? m.evO : m.evU;
   const pega = !m.velha && !(m.ue != null && m.ue <= 30);
-  const nivel = !pega ? 0 : ev >= 0.20 ? 3 : ev >= 0.15 ? 2 : ev >= 0.10 ? 1 : 0;
+  const nivel = !pega ? 0 : nivelEV(ev);
   return { lado, ev, odd: lado === "O" ? m.O : m.U, nivel, pega, casa: m.casa };
 }
 // linha do mercado embaixo da justa: FD (senão DK) com as duas odds e o EV real; seta quando a nossa justa passa da linha deles
@@ -1210,8 +1229,9 @@ function mkCel(aid, k, justa, e = null) {
       + (f.lado === "U" && f.nivel ? " Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim." : "")
       + (f.ev >= 0.30 ? " EV muito alto: confira rotação e notícia." : "");
     const evTxt = `${f.lado === "O" ? "Over" : "Under"} ${sn(f.ev)}`;
-    return `<div class="pc-mk" title="${esc(tit)}">${CASAS_MERCADO[m.casa]} ${num(m.L)} <small>O ${num(m.O, 2)} · U ${num(m.U, 2)}</small></div>`
-      + (f.nivel ? `<div class="pc-ev n${f.nivel}${f.lado === "U" ? " nv" : ""}" style="--evc:${cor}" title="${esc(tit)}">${f.nivel === 3 ? "★ " : ""}${evTxt}${f.ev >= 0.30 ? " ⚠" : ""}</div>`
+    // 30/11 (usuário: o PRA saía da tela): linha e odds quebram em pedaços, para a célula não alargar a tabela
+    return `<div class="pc-mk" title="${esc(tit)}"><span>${CASAS_MERCADO[m.casa]} ${num(m.L)}</span> <small><span>O ${num(m.O, 2)}</span> <span>U ${num(m.U, 2)}</span></small></div>`
+      + (f.nivel ? `<div class="pc-ev n${f.nivel}${f.lado === "U" ? " nv" : ""}" style="--evc:${cor}" title="${esc(tit)}"><span>${f.nivel === 3 ? "★ " : ""}${evTxt}</span>${f.ev >= 0.30 ? " ⚠" : ""}</div>`
         : !f.pega && f.ev >= 0.10 ? `<div class="pc-ev espera" title="${esc(tit)}">⏳ ${evTxt}</div>` : "");
   }
   if (!pj) return "";

@@ -495,16 +495,24 @@ table.painel td.pmin b { font-size: 16px; }
 .pc-fim { font-family: var(--mono); font-size: 13px; white-space: normal; line-height: 1.35; }
 .pc-fim small { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
 .pc-fim .sim-cal { white-space: nowrap; }
-.pc-mk { font-family: var(--mono); font-size: 11px; color: var(--ink-2); white-space: nowrap; line-height: 1.3; }
-.pc-mk small { color: var(--ink-3); }
+.pc-mk { font-family: var(--mono); font-size: 11px; color: var(--ink-2); white-space: normal; line-height: 1.3; }
+.pc-mk small { color: var(--ink-3); font-size: 10px; }
+.pc-mk span { white-space: nowrap; }
 /* EV real na odd da FD (30/11/2026): fundo cada vez mais forte — 10%+ claro, 15%+ médio, 20%+ forte e ★ (as bordas azul/laranja
    continuam sendo o ritmo); verde = Over, vermelho = Under; Under com tracejado (não validado no teste contra a FD) */
 .pc.ev1 { background: color-mix(in srgb, var(--evc) 11%, var(--panel)); }
 .pc.ev2 { background: color-mix(in srgb, var(--evc) 22%, var(--panel)); }
 .pc.ev3 { background: color-mix(in srgb, var(--evc) 36%, var(--panel)); }
 .pc.evu { outline: 2px dashed var(--evc); outline-offset: -4px; }
-.pc-ev { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--evc); white-space: nowrap; }
-.pc-ev.n3 { font-size: 12px; font-weight: 800; }
+/* Casa × Painel (30/11/2026): o mesmo destaque do Painel na linha inteira (EV real ≥ 10/15/20% com a odd da casa) */
+.campeon-tab tr.ev1 td { background: color-mix(in srgb, var(--evc) 11%, var(--panel)); }
+.campeon-tab tr.ev2 td { background: color-mix(in srgb, var(--evc) 22%, var(--panel)); }
+.campeon-tab tr.ev3 td { background: color-mix(in srgb, var(--evc) 36%, var(--panel)); }
+.campeon-tab tr.evu td { border-top: 2px dashed var(--evc); border-bottom: 2px dashed var(--evc); }
+.campeon-tab .pc-ev { margin-top: 2px; }
+.pc-ev { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--evc); white-space: normal; }
+.pc-ev > span { white-space: nowrap; }
+.pc-ev.n3 { font-weight: 800; }
 .pc-ev.nv { opacity: .8; }
 .pc-ev.espera { color: var(--ink-3); font-weight: 600; }
 .pc-mista { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; cursor: help; }
