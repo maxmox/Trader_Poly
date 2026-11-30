@@ -139,9 +139,10 @@ export function ultimosLances(plays) {
 // velha = a casa não mudou o preço depois do último lance dele nesta estatística; recente = esse lance há ≤ 60 s.
 export function linhaParaMistura(mk, k, feito, ultimo, agora) {
   for (const casa of ["fd", "dk"]) {
-    const s = semMargemLinha(mk?.[casa]?.[k]);
+    const x = mk?.[casa]?.[k], s = semMargemLinha(x);
     if (!s || s.susp || feito > s.L) continue;
-    return { casa, L: s.L, pc: s.p, velha: !!(ultimo && s.t && s.t < ultimo), recente: !!(ultimo && agora - ultimo <= RECENTE_S * 1000) };
+    return { casa, L: s.L, pc: s.p, velha: !!(ultimo && s.t && s.t < ultimo), recente: !!(ultimo && agora - ultimo <= RECENTE_S * 1000),
+      O: x[1], U: x[2], ue: ultimo ? Math.round((agora - ultimo) / 1000) : null };
   }
   return null;
 }
@@ -173,8 +174,21 @@ export function justaMista(tab, aid, t, k, e, ctx, lm) {
   const pn = pOver(resto);
   const m = pMista(tab.mistura_mercado, lm.casa, { pc: lm.pc, pn, k, t, quadra: ctx?.quadra, tit: ctx?.tit, velha: lm.velha, recente: lm.recente });
   if (!m) return null;
-  let lo = 0, hi = Math.max(3 * resto, lm.L - feito) + 6;
-  if (pOver(hi) < m.p) return null;
-  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (pOver(mid) < m.p) lo = mid; else hi = mid; }
-  return { justa: feito + (lo + hi) / 2, p: m.p, pn, w: m.w, casa: lm.casa, L: lm.L, pc: lm.pc };
+  // a chance com a recalibração não é sempre crescente no que falta (salto quando falta < 0,5 e < 1): procura em grade
+  // todos os cruzamentos com p e refina o mais perto da NOSSA justa (a mista anda da nossa em direção à da casa)
+  const hi = Math.max(3 * resto, lm.L - feito) + 6;
+  // grade + os pontos dos saltos (0,5 e 1,0), para não perder cruzamentos dentro de uma célula
+  const rs = [...Array.from({ length: 61 }, (_, i) => (hi * i) / 60), 0.5 - 1e-6, 0.5, 1 - 1e-6, 1].sort((a, b) => a - b), ps = rs.map(pOver);
+  const N = rs.length - 1;
+  let melhor = null;
+  for (let i = 0; i < N; i++) {
+    if ((ps[i] - m.p) * (ps[i + 1] - m.p) > 0) continue;
+    let lo = rs[i], up = rs[i + 1];
+    const sobe = ps[i + 1] >= ps[i];
+    for (let it = 0; it < 30; it++) { const mid = (lo + up) / 2; if ((pOver(mid) < m.p) === sobe) lo = mid; else up = mid; }
+    const r = (lo + up) / 2;
+    if (melhor == null || Math.abs(r - resto) < Math.abs(melhor - resto)) melhor = r;
+  }
+  if (melhor == null) return null;
+  return { justa: feito + melhor, p: m.p, pn, w: m.w, casa: lm.casa, L: lm.L, pc: lm.pc };
 }

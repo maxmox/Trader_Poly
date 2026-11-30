@@ -1184,10 +1184,36 @@ function mupHtml(j) {
 const botaoMup = () => `<button type="button" class="btn-mup${PAINEL.mup ? " on" : ""}" data-mup title="Mostrar embaixo do nome o que o matchup (defesa × posição dele, por tipo) indica a mais/a menos que o normal. Não muda a justa.">Matchup ${PAINEL.mup ? "ligado" : "desligado"}</button>`;
 // chips 🎯 DD / 🧊 Under (27/11, usuário): ligado = todos os jogadores com chip aparecem (apagados até acender, os acesos em
 // destaque); desligado = só aparecem quando acendem
-const botaoMk = () => `<button type="button" class="btn-mup${PAINEL.mkOn ? " on" : ""}" data-mk title="Mostrar embaixo da linha justa a linha principal da DraftKings agora (ou da FanDuel, se a DK não tiver) e a chance do Over sem margem — pelo PropLine. Passe o mouse para ver as duas casas.">DK ao vivo ${PAINEL.mkOn ? "ligado" : "desligado"}</button>`;
-// linha do mercado embaixo da justa: DK (senão FD) · Over sem margem; seta quando a nossa justa passa da linha deles
-function mkCel(aid, k, justa) {
+const botaoMk = () => `<button type="button" class="btn-mup${PAINEL.mkOn ? " on" : ""}" data-mk title="Mostrar embaixo da linha justa a linha principal da FanDuel agora (ou da DK, se a FD não tiver) com as odds de Over e Under e o EV real (justa mista contra a odd dela): destaque a partir de 10%, mais forte em 15% e ★ em 20% (verde = Over, vermelho = Under; Under tracejado = não validado no teste). A justa mista continua valendo com o botão desligado.">FD ao vivo ${PAINEL.mkOn ? "ligado" : "desligado"}</button>`;
+// EV REAL na odd da FD (30/11/2026, pedido do usuário: "a odd da FD no Painel e destaque só com EV real > 10%, destaques
+// diferentes para > 15% e > 20%"): chance pela justa mista (nossa + FD) contra a odd da FD com margem, no lado de maior EV.
+// Sem destaque quando a linha não pega (a casa não mudou o preço depois do último lance dele, ou o lance foi há ≤ 30 s:
+// a casa segura a aposta). Teste contra a FD (269 jogos, preço 30 s depois): Over com EV ≥ 10% +16% a +28% conforme a
+// estatística; Under ≈ 0 (por isso o Under fica tracejado: "não validado").
+export function evFD(e) {
+  const m = e?.mk;
+  if (!m || m.evO == null) return null;
+  const lado = m.evO >= m.evU ? "O" : "U", ev = lado === "O" ? m.evO : m.evU;
+  const pega = !m.velha && !(m.ue != null && m.ue <= 30);
+  const nivel = !pega ? 0 : ev >= 0.20 ? 3 : ev >= 0.15 ? 2 : ev >= 0.10 ? 1 : 0;
+  return { lado, ev, odd: lado === "O" ? m.O : m.U, nivel, pega, casa: m.casa };
+}
+// linha do mercado embaixo da justa: FD (senão DK) com as duas odds e o EV real; seta quando a nossa justa passa da linha deles
+function mkCel(aid, k, justa, e = null) {
   const pj = PAINEL.mkOn ? PAINEL.mkJ?.j?.[aid] : null;
+  const f = PAINEL.mkOn ? evFD(e) : null;
+  if (f) {
+    const m = e.mk, cor = f.lado === "O" ? "var(--good)" : "var(--bad)";
+    const sn = (v) => `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * v))}%`;
+    const tit = `${CASAS_MERCADO[m.casa]} ${num(m.L)}: Over ${num(m.O, 2)} · Under ${num(m.U, 2)}. EV real (justa mista ${num(e.justa)} contra a odd da ${CASAS_MERCADO[m.casa]}): Over ${sn(m.evO)} · Under ${sn(m.evU)}.`
+      + (!f.pega ? (m.velha ? " Linha velha: a casa não mudou o preço depois do último lance dele — não pega." : ` Lance dele há ${m.ue} s — a casa segura a aposta; espere.`) : "")
+      + (f.lado === "U" && f.nivel ? " Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim." : "")
+      + (f.ev >= 0.30 ? " EV muito alto: confira rotação e notícia." : "");
+    const evTxt = `${f.lado === "O" ? "Over" : "Under"} ${sn(f.ev)}`;
+    return `<div class="pc-mk" title="${esc(tit)}">${CASAS_MERCADO[m.casa]} ${num(m.L)} <small>O ${num(m.O, 2)} · U ${num(m.U, 2)}</small></div>`
+      + (f.nivel ? `<div class="pc-ev n${f.nivel}${f.lado === "U" ? " nv" : ""}" style="--evc:${cor}" title="${esc(tit)}">${f.nivel === 3 ? "★ " : ""}${evTxt}${f.ev >= 0.30 ? " ⚠" : ""}</div>`
+        : !f.pega && f.ev >= 0.10 ? `<div class="pc-ev espera" title="${esc(tit)}">⏳ ${evTxt}</div>` : "");
+  }
   if (!pj) return "";
   const ls = Object.keys(CASAS_MERCADO).map((c) => [c, semMargemLinha(pj[c]?.[k])]).filter(([, s]) => s);
   if (!ls.length) return "";
@@ -1304,10 +1330,12 @@ function celula(e, ins, aid, k, sit = null) {
   const larg = Math.min(100, Math.round(((r ?? 0) / 2) * 100));
   const d = e.justa - e.pre;
   const seta = Math.abs(d) < Math.max(0.5, 0.04 * e.pre) ? "" : d > 0 ? `<span style="color:${COR_O}">▲</span>` : `<span style="color:${COR_U}">▼</span>`;
-  return `<td class="pc${forte ? " forte" : ""}" style="--cor:${cor}" ${alvo}>
+  const evf = PAINEL.mkOn ? evFD(e) : null;
+  const evCls = evf?.nivel ? ` ev${evf.nivel}${evf.lado === "U" ? " evu" : ""}` : "";
+  return `<td class="pc${forte ? " forte" : ""}${evCls}" style="--cor:${cor}${evf?.nivel ? `;--evc:${evf.lado === "O" ? "var(--good)" : "var(--bad)"}` : ""}" ${alvo}>
     <div class="pc-top"><b class="pc-feito" style="color:${r == null ? "var(--ink)" : cor}">${e.feito}</b><span class="pc-dev">/ ${num(e.deveria)}</span></div>
     <div class="pbar" title="feito ÷ deveria: ${r == null ? "–" : num(r, 2)}"><i style="width:${larg}%;background:${cor}"></i><em></em></div>
-    <div class="pc-fim">${seta}${justaB(e)}${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa)}${insH}</td>`;
+    <div class="pc-fim">${seta}${justaB(e)}${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa, e)}${insH}</td>`;
 }
 
 // minutos de um quarto: real / esperado antes do jogo; quarto encerrado com 2+ min de diferença ganha cor; o atual tem borda
@@ -1447,11 +1475,19 @@ export function misturarEst(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim 
     let lm = null;
     if (sim) {
       const v = fonte[k];
-      if (v && !(e.feito > v[1])) lm = { casa: v[0] ? "dk" : "fd", L: v[1], pc: v[2], velha: !!v[3], recente: !!v[4] };
+      if (v && !(e.feito > v[1])) lm = { casa: v[0] ? "dk" : "fd", L: v[1], pc: v[2], velha: !!v[3], recente: !!v[4], O: v[5] ?? null, U: v[6] ?? null, ue: v[7] ?? null };
     } else lm = linhaParaMistura(fonte, k, e.feito, ult?.[String(j.aid)]?.[k], agoraMs);
     if (!lm) continue;
-    const r = justaMista(tab, j.aid, rel.t, k, e, { quadra: !!ag.quadra, tit: !!b.starter, mg, pre: j.linhas?.[MK_PRE[k]] ?? null }, lm);
-    if (r) { e.nossa = e.justa; e.justa = r.justa; e.mk = r; }
+    const ctx = { quadra: !!ag.quadra, tit: !!b.starter, mg, pre: j.linhas?.[MK_PRE[k]] ?? null };
+    const r = justaMista(tab, j.aid, rel.t, k, e, ctx, lm);
+    if (!r) continue;
+    // EV REAL (30/11, pedido do usuário): a chance pela justa mista contra a odd da própria casa (com margem), nos dois lados
+    if (lm.O > 1 && lm.U > 1) {
+      const c = chanceLinha(tab, j.aid, rel.t, [[k, Math.max(r.justa - e.feito, 0)]], e.feito, lm.L, ctx);
+      Object.assign(r, { O: lm.O, U: lm.U, evO: c.over * lm.O + c.push - 1, evU: c.under * lm.U + c.push - 1 });
+    }
+    Object.assign(r, { velha: lm.velha, ue: lm.ue });
+    e.nossa = e.justa; e.justa = r.justa; e.mk = r;
   }
 }
 // Simulador: linhas da casa no momento do quadro (data/padroes/sim/mercado/<data>.enc, decifradas com o login)
@@ -1700,7 +1736,7 @@ function defesaHtml(g) {
     <p class="hint">Por jogo (ou %), quanto acima/abaixo da média da liga e posição entre os 30 (1º = o que mais cede). Cor sempre no sentido da estatística: <span style="color:var(--good)">verde</span> = 1º a 10º (a favor do Over), <span style="color:var(--bad)">vermelho</span> = 21º a 30º (a favor do Under); o resumo de cima lista só os 5 das pontas (fora as perdas e o ritmo). Perdas de bola do adversário em verde = Over em perdas dele; ritmo em verde = mais posses, Over em tudo. Lance a lance da ESPN: catch-and-shoot ≈ arremesso "Jump Shot", pull-up = "Pullup/Step Back", perto da cesta = menos de 10 pés. Rebote ofensivo cedido = % dos erros do adversário que ele pega de volta; rebote defensivo cedido = % dos erros deste time que o adversário pega. As notas em cinza vêm dos prints (pick-and-roll, marcação individual, transição: o lance a lance não mede). Consulta: não entra na linha justa.</p></details>`;
 }
 
-const LEGENDA = () => `<details class="como-ler" data-k="como-ler"${aberto("como-ler")}><summary class="muted">Como ler o Painel</summary><p class="hint">Em cada estatística: <b>feito</b> / <b>deveria</b> (ritmo normal dele × minutos que já jogou) e a barra do ritmo (meio = no ritmo; <span style="color:var(--sig-o)">azul</span> = 15%+ acima, <span style="color:var(--sig-u)">laranja</span> = 15%+ abaixo; borda = 40%+). Embaixo: <b>linha justa</b> estimada para o fim × linha da DraftKings antes do jogo (<i>proj</i> = sem linha, projeção do Edgely). Linha justa = feito + ritmo × minutos que faltam; ritmo = normal dele (linha da DK ÷ minutos esperados) misturado com o de hoje (peso de hoje = min ÷ (min + K), K 100 em pontos e 60 no resto); minutos que faltam = pela rotação dele: nos 10 jogos anteriores em que, neste mesmo momento, ele estava no mesmo lugar (em quadra, ou no banco há pelo menos o mesmo tempo), quanto jogou depois; enquanto ele não volta do banco a linha vai caindo, se volta antes do normal sobe (sem jogos parecidos: o esperado dos quartos que faltam, com ajuste por ter jogado a mais ou a menos até aqui), e, por cima, fatores calibrados em ~1.400 jogos para minutos e ritmo conforme o momento, o placar projetado do time (placar + handicap pelo tempo que falta) e o papel dele: titular pesado perdendo/ganhando por 21+ no Q4 joga ~0,4–0,6 do previsto, parelho no fim ~1,3; assistências e cestas de 3 rendem menos que a linha, e o PRA é a soma das três. Minutos: jogou / esperado até agora · fim previsto; Q1–Q4 = minutos reais no quarto / esperados antes do jogo (total da nossa projeção de minutos — últimos jogos no time, quem está fora hoje, 240 min por time — repartido pela rotação dele nos últimos 10 jogos; quarto encerrado com 2+ min de diferença em cor; o quarto em andamento tem borda; os que faltam mostram só o esperado). Os minutos que faltam usam esses quartos. <b>Rotação agora</b> (Q1–Q3, só rotação regular — saídas nos jogos parecidos variando até 3 min; medido em 420 mil momentos de 2025-27): <i>⏱ sai em ~X</i> = saída típica em até 2 min (senta nos 2,5 min seguintes em 67–81%, contra 33% em qualquer momento); <i>⚠ +X além do normal</i> = passou 1–4 min da saída típica (67–78%); <i>🪑 sentou há X · volta ~Y</i> = acabou de sentar. A linha da casa costuma cair em salto quando ele senta (e mais ainda se o placar abre junto). <b>Selo ao lado do nome</b> (min ✓ / ~ / ?): confiança nos minutos previstos (σ dos minutos ÷ previsto, medido em ~49 mil jogadores-jogo: variação dele nos últimos 10, fontes que discordam, sem linha na DK, reserva); passe o mouse para ver o motivo e o risco; "fim ~X ± Y" = minutos no fim com a incerteza do que falta. Compare a linha justa com a linha ao vivo da casa. <b>±X pp ao lado da justa</b> (24/11): calibração dele nesta temporada nessa estatística = Over real × Over esperado pelo modelo contra a nossa justa, no jogo todo (4+ jogos; verde = a justa dele costuma ficar baixa, vermelho = alta, apagado = dentro do acaso); só informa, não muda a justa. Estimativa simples, não calibrada contra linhas ao vivo. Atualiza a cada 30 s com a aba aberta.</p>
+const LEGENDA = () => `<details class="como-ler" data-k="como-ler"${aberto("como-ler")}><summary class="muted">Como ler o Painel</summary><p class="hint">Em cada estatística: <b>feito</b> / <b>deveria</b> (ritmo normal dele × minutos que já jogou) e a barra do ritmo (meio = no ritmo; <span style="color:var(--sig-o)">azul</span> = 15%+ acima, <span style="color:var(--sig-u)">laranja</span> = 15%+ abaixo; borda = 40%+). Embaixo: <b>linha justa</b> estimada para o fim × linha da DraftKings antes do jogo (<i>proj</i> = sem linha, projeção do Edgely). Linha justa = feito + ritmo × minutos que faltam; ritmo = normal dele (linha da DK ÷ minutos esperados) misturado com o de hoje (peso de hoje = min ÷ (min + K), K 100 em pontos e 60 no resto); minutos que faltam = pela rotação dele: nos 10 jogos anteriores em que, neste mesmo momento, ele estava no mesmo lugar (em quadra, ou no banco há pelo menos o mesmo tempo), quanto jogou depois; enquanto ele não volta do banco a linha vai caindo, se volta antes do normal sobe (sem jogos parecidos: o esperado dos quartos que faltam, com ajuste por ter jogado a mais ou a menos até aqui), e, por cima, fatores calibrados em ~1.400 jogos para minutos e ritmo conforme o momento, o placar projetado do time (placar + handicap pelo tempo que falta) e o papel dele: titular pesado perdendo/ganhando por 21+ no Q4 joga ~0,4–0,6 do previsto, parelho no fim ~1,3; assistências e cestas de 3 rendem menos que a linha, e o PRA é a soma das três. Minutos: jogou / esperado até agora · fim previsto; Q1–Q4 = minutos reais no quarto / esperados antes do jogo (total da nossa projeção de minutos — últimos jogos no time, quem está fora hoje, 240 min por time — repartido pela rotação dele nos últimos 10 jogos; quarto encerrado com 2+ min de diferença em cor; o quarto em andamento tem borda; os que faltam mostram só o esperado). Os minutos que faltam usam esses quartos. <b>Rotação agora</b> (Q1–Q3, só rotação regular — saídas nos jogos parecidos variando até 3 min; medido em 420 mil momentos de 2025-27): <i>⏱ sai em ~X</i> = saída típica em até 2 min (senta nos 2,5 min seguintes em 67–81%, contra 33% em qualquer momento); <i>⚠ +X além do normal</i> = passou 1–4 min da saída típica (67–78%); <i>🪑 sentou há X · volta ~Y</i> = acabou de sentar. A linha da casa costuma cair em salto quando ele senta (e mais ainda se o placar abre junto). <b>Selo ao lado do nome</b> (min ✓ / ~ / ?): confiança nos minutos previstos (σ dos minutos ÷ previsto, medido em ~49 mil jogadores-jogo: variação dele nos últimos 10, fontes que discordam, sem linha na DK, reserva); passe o mouse para ver o motivo e o risco; "fim ~X ± Y" = minutos no fim com a incerteza do que falta. Compare a linha justa com a linha ao vivo da casa. <b>FD ao vivo</b> (30/11): embaixo da justa, a linha da FanDuel (senão a DK) com as odds de Over e Under; a justa sublinhada é a <i>mista</i> (nossa + FD). O fundo da célula é o <b>EV real</b> (chance pela justa mista contra a odd da FD, com margem): claro = 10%+, médio = 15%+, forte com ★ = 20%+ (verde = Over; vermelho tracejado = Under, que não se confirmou no teste contra a FD); ⏳ = o lance dele foi há 30 s ou menos ou a FD não mudou o preço depois dele — a casa segura a aposta, espere. <b>±X pp ao lado da justa</b> (24/11): calibração dele nesta temporada nessa estatística = Over real × Over esperado pelo modelo contra a nossa justa, no jogo todo (4+ jogos; verde = a justa dele costuma ficar baixa, vermelho = alta, apagado = dentro do acaso); só informa, não muda a justa. Estimativa simples, não calibrada contra linhas ao vivo. Atualiza a cada 30 s com a aba aberta.</p>
 <p class="hint"><b>Chance agora</b> (blowout = o time tira os titulares com 1:30+ faltando; clutch apertado = titulares até o fim e placar até 6 a 2:00): tabela da liga por minuto × placar em 2.448 jogos, com o placar projetado pelo handicap do dia e o fator do técnico (2025-26 + 2026-27, encolhido). <b>Linha justa calibrada</b> (11/11): além da rotação e do placar, entram fatores medidos em ~1.400 jogos com linha e conferidos fora da amostra: estrela nº 1/nº 2 conforme o placar (no parelho rende mais desde o Q3), faltas (por grande/outro, quarto e nº de faltas), formato individual de pontos (232 jogadores com 80+ jogos), começo dele (feito ÷ deveria) × momento × placar e, em pontos e cestas de 3, quente com o time frio. Os antigos insights ↑/↓ e os sinais com alvo foram desligados: o que deles se sustentou já está dentro da linha justa. Compare a justa com a linha ao vivo da casa (aba Casa × Painel).</p></details>`;
 
 // a análise do dia mudou no site (padroes.js confere a cada 2 min): baixa as tabelas de novo junto
