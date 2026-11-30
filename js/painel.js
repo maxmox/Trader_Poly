@@ -1627,6 +1627,203 @@ function jogoHtml(g, s) {
     ${siglas.map((t) => tabelaTime(t, porTime[t] || [], semBase.filter((b) => b.sigla === t), rel)).join("")}${hierHtml(g, porTime, rel)}`;
 }
 
+// ---------- Alertas da FD em todos os jogos (30/11/2026, pedido do usuário: "uns alertas estilo mensagens de WhatsApp na
+// coluna do Painel avisando que 1, 2, 3 jogadores ativaram gatilhos na FD; como são muitos jogos eu quero acompanhar
+// todos") ----------
+// Gatilho = o mesmo destaque do Painel (evFD): EV real ≥ 10% na odd da FD (senão DK) pela justa mista, com a linha
+// pegando (não velha, lance dele há > 30 s). Cada jogo ao vivo é refeito a cada atualização com o summary dele (buscado
+// em segundo plano) e a MESMA conta do quadro (dadosJogo). Mensagem nova quando um jogador × estatística acende, sobe de
+// faixa (10 → 15 → 20%), troca de lado ou volta depois de 3 min apagado; a linha da mensagem mostra o estado de agora
+// (aceso com o EV atual, ⏳ esperando a casa liberar, riscado = apagou). Guardado no localStorage do dia.
+const AL = { data: null, msgs: [], anunc: {}, ativos: {}, vistos: {}, sums: {}, calc: {}, buscando: new Set(), som: true, soOver: false, ac: null };
+try { AL.som = localStorage.getItem("traderpoly.alertas.som") !== "0"; AL.soOver = localStorage.getItem("traderpoly.alertas.over") === "1"; } catch { /* sem armazenamento */ }
+const AL_REANUNCIA = 180e3, AL_MAX = 60, AL_LINHAS = 6;
+const AL_NOME_K = { pts: "PTS", reb: "REB", ast: "AST", tpm: "3PM", pra: "PRA" };
+function alCarregar(data) {
+  if (AL.data === data) return;
+  Object.assign(AL, { data, msgs: [], anunc: {}, ativos: {}, vistos: {}, sums: {}, calc: {} });
+  try {
+    const x = JSON.parse(localStorage.getItem("traderpoly.alertas") || "null");
+    if (x?.data === data) { AL.msgs = x.msgs || []; AL.anunc = x.anunc || {}; }
+  } catch { /* sem armazenamento */ }
+}
+function alSalvar() {
+  try { localStorage.setItem("traderpoly.alertas", JSON.stringify({ data: AL.data, msgs: AL.msgs.slice(0, AL_MAX), anunc: AL.anunc })); } catch { /* sem armazenamento */ }
+}
+// gatilhos de um jogo agora: a conta do quadro (dadosJogo com a FD/DK deste jogo); inclui os ⏳ (EV ≥ 10% sem pegar)
+function gatilhosJogo(g, s, mv) {
+  const antes = { mkJ: PAINEL.mkJ, gid: PAINEL.gid, ddF: PAINEL.ddF, mkSim: PAINEL.mkSim };
+  try {
+    PAINEL.mkSim = null;
+    PAINEL.mkJ = linhasDoJogo(mv, g);
+    if (!PAINEL.mkJ) return null;
+    const d = dadosJogo(g, s);
+    if (d.st.type?.state !== "in") return null;
+    const itens = {};
+    for (const p of Object.values(d.porTime).flat()) {
+      for (const [k] of ESTATS) {
+        const e = p.x.est[k], f = evFD(e);
+        if (!f || !(f.nivel || f.ev >= 0.10)) continue;
+        itens[`${g.id}|${p.j.aid}|${k}`] = { g: g.id, aid: p.j.aid, nome: p.j.nome, k, lado: f.lado, ev: f.ev, odd: f.odd, L: e.mk.L, casa: f.casa, nivel: f.nivel, ue: e.mk.ue, velha: !!e.mk.velha };
+      }
+    }
+    return { itens, quando: quandoTxt(d.st).replace(" aos ", " ") };
+  } catch { return null; } finally { Object.assign(PAINEL, antes); }
+}
+// compara com o que estava aceso e cria a mensagem do jogo (devolve quantas linhas novas)
+function alAtualizarJogo(g, r, agora) {
+  const primeira = !AL.vistos[g.id];
+  AL.vistos[g.id] = agora;
+  const atuais = r?.itens || {};
+  for (const [key, a] of Object.entries(AL.ativos)) {
+    if (a.g !== g.id || atuais[key]) continue;
+    delete AL.ativos[key];
+    if (AL.anunc[key] && !AL.anunc[key].off) AL.anunc[key].off = agora;
+  }
+  const novos = [];
+  for (const [key, it] of Object.entries(atuais)) {
+    AL.ativos[key] = it;
+    if (!it.nivel) continue; // ⏳ não anuncia (a linha ainda não pega)
+    const a = AL.anunc[key];
+    const novo = !a || a.lado !== it.lado || it.nivel > a.nivel || (a.off && agora - a.off >= AL_REANUNCIA);
+    if (!novo) { a.off = null; continue; }
+    AL.anunc[key] = { lado: it.lado, nivel: it.nivel, off: null };
+    novos.push({ key, nome: it.nome, aid: it.aid, k: it.k, lado: it.lado, ev: it.ev, odd: it.odd, L: it.L, casa: it.casa, nivel: it.nivel, subiu: !!a && a.lado === it.lado && it.nivel > a.nivel && !a.off });
+  }
+  if (!novos.length) return 0;
+  novos.sort((x, y) => (x.lado === "O" ? 0 : 1) - (y.lado === "O" ? 0 : 1) || y.ev - x.ev);
+  AL.msgs.unshift({ id: `${agora}-${g.id}`, g: g.id, jogo: `${g.fora} @ ${g.casa}`, quando: r.quando, em: agora, itens: novos });
+  AL.msgs.length = Math.min(AL.msgs.length, AL_MAX);
+  if (!primeira) alSom(novos.some(alVisivel));
+  return novos.length;
+}
+function alSom(tocar) {
+  if (!AL.som || !tocar) return;
+  try {
+    const C = (AL.ac ||= new (window.AudioContext || window.webkitAudioContext)());
+    const t = C.currentTime;
+    for (const [f, d] of [[880, 0], [1320, 0.13]]) {
+      const o = C.createOscillator(), gn = C.createGain();
+      o.frequency.value = f;
+      gn.gain.setValueAtTime(0.0001, t + d);
+      gn.gain.exponentialRampToValueAtTime(0.12, t + d + 0.02);
+      gn.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.2);
+      o.connect(gn).connect(C.destination);
+      o.start(t + d); o.stop(t + d + 0.22);
+    }
+  } catch { /* sem áudio */ }
+}
+// todos os jogos: o aberto com o summary do quadro; os outros com o summary buscado em segundo plano (pinta quando chega)
+function alertasTodos(dia, espn, mv, gSel, sumSel) {
+  alCarregar(dia.data);
+  PAINEL.alCtx = { dia, espn };
+  const ev = Object.fromEntries((PAINEL.sb?.events || []).map((e) => [e.id, e]));
+  const agora = Date.now();
+  let mudou = false;
+  for (const g of dia.jogos) {
+    const est = g.id === gSel?.id && sumSel ? sumSel.header?.competitions?.[0]?.status?.type?.state : ev[g.id]?.competitions?.[0]?.status?.type?.state;
+    if (est !== "in") {
+      if (Object.values(AL.ativos).some((a) => a.g === g.id)) { alAtualizarJogo(g, null, agora); mudou = true; }
+      continue;
+    }
+    if (!mv || !PAINEL.cal?.mistura_mercado) continue;
+    if (g.id === gSel?.id) {
+      if (sumSel) { AL.sums[g.id] = { s: sumSel, em: agora }; AL.calc[g.id] = agora; alAtualizarJogo(g, gatilhosJogo(g, sumSel, mv), agora); mudou = true; }
+      continue;
+    }
+    if (AL.buscando.has(g.id) || (AL.sums[g.id] && agora - AL.sums[g.id].em < 20e3)) continue;
+    AL.buscando.add(g.id);
+    espn(`/summary?event=${g.id}`).then((s) => { AL.sums[g.id] = { s, em: Date.now() }; }).catch(() => null).finally(() => {
+      AL.buscando.delete(g.id);
+      if (!AL.buscando.size) alDepois();
+    });
+  }
+  if (mudou) alSalvar();
+}
+// chegaram os summaries dos outros jogos: refaz esses jogos e pinta a coluna (sem refazer o quadro do jogo aberto)
+async function alDepois() {
+  const c = PAINEL.alCtx;
+  if (!c) return;
+  const mv = await mercadoVivo().catch(() => null);
+  if (!mv) return;
+  for (const g of c.dia.jogos) {
+    const x = AL.sums[g.id];
+    if (!x || g.id === PAINEL.sel || (AL.calc[g.id] || 0) >= x.em) continue;
+    AL.calc[g.id] = x.em;
+    alAtualizarJogo(g, gatilhosJogo(g, x.s, mv), Date.now());
+    alPintar();
+    await new Promise((r) => setTimeout(r, 0)); // ~50 ms por jogo: um de cada vez, sem travar a tela
+  }
+  alSalvar();
+}
+function alVisivel(it) { return !AL.soOver || it.lado === "O"; }
+// jogadores com gatilho aceso no jogo (o número no botão do jogo)
+function alBadge(gid) {
+  const at = Object.values(AL.ativos).filter((a) => a.g === gid && a.nivel && alVisivel(a));
+  const n = new Set(at.map((a) => a.aid)).size;
+  if (!n) return `<span class="al-n" data-alg="${gid}"></span>`;
+  const over = at.some((a) => a.lado === "O"), top = at.some((a) => a.nivel === 3);
+  const tit = at.map((a) => `${a.nome} ${AL_NOME_K[a.k]} ${a.lado === "O" ? "Over" : "Under"} ${num(a.L)} +${Math.round(100 * a.ev)}%`).join(" · ");
+  return `<span class="al-n on${over ? "" : " u"}" data-alg="${gid}" title="${esc(`${n} jogador${n > 1 ? "es" : ""} com gatilho na FD agora: ${tit}`)}">${top ? "★" : ""}${n}</span>`;
+}
+function alLinha(it, atual, msg) {
+  const a = atual ? AL.ativos[it.key] : null;
+  const visto = AL.vistos[msg.g] != null;
+  const est = !atual ? "velho" : !visto ? "" : !a ? "off" : a.nivel ? "on" : "esp";
+  const v = est === "on" || est === "esp" ? a : it; // aceso: números de agora; senão os da mensagem
+  const cor = v.lado === "O" ? "var(--good)" : "var(--bad)";
+  const tit = `${it.nome} · ${AL_NOME_K[it.k]} ${v.lado === "O" ? "Over" : "Under"} ${num(v.L)} na ${CASAS_MERCADO[v.casa] || "FD"} @${num(v.odd, 2)} · EV real ${Math.round(100 * v.ev)}%`
+    + (est === "on" ? " (aceso agora)" : est === "esp" ? (a.velha ? " — linha velha: a casa ainda não mexeu depois do lance dele" : ` — lance dele há ${a.ue ?? "?"} s: a casa segura a aposta, espere`) : est === "off" ? " — apagou (EV caiu abaixo de 10% ou a linha mudou)" : est === "velho" ? " — atualizado numa mensagem mais nova" : "")
+    + (v.lado === "U" ? ". Under: não se confirmou no teste contra a FD (o Over sim)." : "")
+    + (v.ev >= 0.30 ? ". EV muito alto: confira rotação e notícia." : "");
+  const marca = est === "esp" ? "⏳ " : v.nivel === 3 && est !== "off" && est !== "velho" ? "★ " : "";
+  return `<div class="al-l ${est}${v.lado === "U" ? " u" : ""}" style="--evc:${cor}" title="${esc(tit)}">${marca}<b>${nomeCurto(it.nome)}</b> ${AL_NOME_K[it.k]} ${v.lado === "O" ? "O" : "U"} ${num(v.L)} <span class="al-odd">@${num(v.odd, 2)}</span> <b class="al-ev">+${Math.round(100 * v.ev)}%</b>${v.ev >= 0.30 && (est === "on" || est === "") ? " ⚠" : ""}${it.subiu && atual ? " ↑" : ""}</div>`;
+}
+function alFeedHtml() {
+  const agora = Date.now();
+  const atualDe = {}; // a linha vale só na mensagem mais nova de cada jogador × estatística
+  for (const m of AL.msgs) for (const it of m.itens) atualDe[it.key] ??= m.id;
+  const msgs = AL.msgs.map((m) => ({ m, its: m.itens.filter(alVisivel) })).filter((x) => x.its.length).slice(0, 30);
+  const aceso = new Set(Object.values(AL.ativos).filter((a) => a.nivel && alVisivel(a)).map((a) => `${a.g}|${a.aid}`)).size;
+  const cab = `<div class="al-cab0"><span class="rail-tit">Alertas FD</span> <small class="muted">${aceso ? `${aceso} aceso${aceso > 1 ? "s" : ""} agora` : "EV real ≥ 10%"}</small>`
+    + `<span class="al-bts"><button type="button" data-al="over" class="${AL.soOver ? "on" : ""}" title="Mostrar só o Over (o Under não se confirmou no teste contra a FD)">só Over</button>`
+    + `<button type="button" data-al="som" title="Som a cada mensagem nova">${AL.som ? "🔔" : "🔕"}</button></span></div>`;
+  if (!msgs.length) {
+    const ao = (PAINEL.sb?.events || []).some((e) => e.competitions?.[0]?.status?.type?.state === "in");
+    return `${cab}<p class="muted al-vazio">${ao ? "Nenhum gatilho por enquanto. Quando um jogador de qualquer jogo passar de EV real 10% na FD, a mensagem aparece aqui." : "Os alertas aparecem com os jogos em andamento (todos os jogos do dia, não só o aberto)."}</p>`;
+  }
+  return cab + msgs.map(({ m, its }) => {
+    const n = new Set(its.map((x) => x.aid)).size;
+    const tit = its.length === 1 && its[0].subiu && atualDe[its[0].key] === m.id ? "subiu de faixa" : `${n} jogador${n > 1 ? "es" : ""} ${n > 1 ? "ativaram" : "ativou"} gatilho`;
+    const hora = new Date(m.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    return `<div class="al-msg${agora - m.em < 120e3 ? " nova" : ""}" data-al="jogo" data-alv="${m.g}" title="Abrir ${esc(m.jogo)} no Painel"><div class="al-top"><b>${esc(m.jogo)}</b><small>${esc(m.quando || "")}</small></div><div class="al-tit">${tit}</div>${its.slice(0, AL_LINHAS).map((it) => alLinha(it, atualDe[it.key] === m.id, m)).join("")}${its.length > AL_LINHAS ? `<div class="al-mais">+${its.length - AL_LINHAS} no quadro do jogo</div>` : ""}<div class="al-pe">${hora} <span class="al-ck">✓✓</span></div></div>`;
+  }).join("");
+}
+function alPintar() {
+  if (typeof document === "undefined") return;
+  for (const w of document.querySelectorAll(".al-wrap")) w.innerHTML = alFeedHtml();
+  for (const b of document.querySelectorAll(".al-n[data-alg]")) b.outerHTML = alBadge(b.dataset.alg);
+}
+function alClique(tipo, v) {
+  if (tipo === "som") {
+    AL.som = !AL.som;
+    try { localStorage.setItem("traderpoly.alertas.som", AL.som ? "1" : "0"); } catch { /* sem armazenamento */ }
+    if (AL.som) alSom(true);
+  } else if (tipo === "over") {
+    AL.soOver = !AL.soOver;
+    try { localStorage.setItem("traderpoly.alertas.over", AL.soOver ? "1" : "0"); } catch { /* sem armazenamento */ }
+  } else if (tipo === "jogo" && v && PAINEL.args) {
+    PAINEL.sel = v;
+    try { localStorage.setItem("traderpoly.painel", v); } catch { /* sem armazenamento */ }
+    PAINEL.carregando = false;
+    mostrarPainel(PAINEL.args.el, PAINEL.args.dia, PAINEL.args.espn, true);
+    return;
+  }
+  alPintar();
+}
+// para testes (scratchpad): estado e conta sem o DOM
+export const _alertas = { AL, gatilhosJogo, alAtualizarJogo, alFeedHtml, alBadge, alertasTodos };
+
 function seletor(dia) {
   const ev = Object.fromEntries((PAINEL.sb?.events || []).map((e) => [e.id, e]));
   return `<div class="chips painel-jogos">${dia.jogos.map((g) => {
@@ -1638,7 +1835,7 @@ function seletor(dia) {
     const hora = est === "pre" && e?.date ? new Date(e.date).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
     const q = est === "in" ? quandoTxt(st).replace(" aos ", " ") : est === "post" ? "final" : hora;
     const txt = est && est !== "pre" ? `${esc(g.fora)} <b>${sc[g.fora] ?? ""}</b>–<b>${sc[g.casa] ?? ""}</b> ${esc(g.casa)}` : `${esc(g.fora)} @ ${esc(g.casa)}`;
-    return `<button type="button" data-jogo="${g.id}" aria-pressed="${g.id === PAINEL.sel}" class="${cls}" title="${par ? `parado: ${par}` : est === "in" ? "bola rolando" : ""}"><i class="pt-dot"></i>${txt} <small>${q}</small></button>`;
+    return `<button type="button" data-jogo="${g.id}" aria-pressed="${g.id === PAINEL.sel}" class="${cls}" title="${par ? `parado: ${par}` : est === "in" ? "bola rolando" : ""}"><i class="pt-dot"></i>${txt} <small>${q}</small>${alBadge(g.id)}</button>`;
   }).join("")}</div>`;
 }
 
@@ -1808,11 +2005,14 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     if (!el.querySelector("#pn-vivo")) {
       el.innerHTML = `<div id="pn-vivo"><p class="muted">buscando o jogo…</p></div><div id="pn-reg"></div>`;
       el.querySelector("#pn-vivo").addEventListener("click", (ev) => {
+        const al = ev.target.closest("[data-al]"); // alertas da FD (coluna da esquerda): abrir o jogo, só Over, som
+        if (al) { ev.preventDefault(); alClique(al.dataset.al, al.dataset.alv); return; }
         const td = ev.target.closest("td[data-aid]");
         if (td) preencher(el.querySelector("#pn-reg"), td.dataset.aid, td.dataset.k);
       });
     }
     const vivo = el.querySelector("#pn-vivo"), reg = el.querySelector("#pn-reg");
+    PAINEL.args = { el, dia, espn };
     try { PAINEL.sb = await espn(`/scoreboard?dates=${dia.data.replaceAll("-", "")}`); } catch { /* fica com o anterior */ }
     const ids = dia.jogos.map((g) => g.id);
     if (!ids.includes(PAINEL.sel)) {
@@ -1827,9 +2027,14 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     const sumG = PAINEL.sum?.header?.id === g.id ? PAINEL.sum : null;
     PAINEL.parada = paradaDe(g.id, sumG?.header?.competitions?.[0]?.status, sumG?.plays);
     PAINEL.rail = "";
-    PAINEL.mkJ = linhasDoJogo(await mercadoVivo().catch(() => null), g); // sempre: a justa mista usa (o botão só mostra a linha)
+    const mv = await mercadoVivo().catch(() => null);
+    PAINEL.mkJ = linhasDoJogo(mv, g); // sempre: a justa mista usa (o botão só mostra a linha)
+    alertasTodos(dia, espn, mv, g, sumG); // alertas da FD de todos os jogos (os outros chegam em segundo plano)
     const corpo = jogoHtml(g, sumG);
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    const rolagem = vivo.querySelector(".pn-esq")?.scrollTop || 0; // a coluna é refeita a cada 30 s: mantém onde estava
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small><div class="al-wrap">${alFeedHtml()}</div>${botaoMup()}${botaoDD()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details></div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    const esq = vivo.querySelector(".pn-esq");
+    if (esq) esq.scrollTop = rolagem;
     ligarDetalhes(vivo);
     const bar = document.querySelector(".bar"); // a barra de jogos gruda logo abaixo do cabeçalho fixo do site
     if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
