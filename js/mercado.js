@@ -1,6 +1,6 @@
 // Linhas da DraftKings e da FanDuel AO VIVO (30/11/2026, PropLine Pro assinado pelo usuário) pelo Worker (/pl/vivo).
 // A chave do PropLine fica só no Worker (secret PROPLINE_KEY); o Worker guarda 10 s em memória e tem teto diário.
-// Aqui: busca (no máximo 1 vez a cada 12 s por aba), casa jogo e jogador, tira a margem e leva a chance do mercado
+// Aqui: busca (no máximo 1 vez a cada 8 s, DIVIDIDA entre as abas abertas do navegador pelo localStorage), casa jogo e jogador, tira a margem e leva a chance do mercado
 // para outra linha (a da casa) com a dispersão do jogador — a mesma conta do pré-jogo (chanceLinhaPre), mas com o que
 // ele já fez: o mercado diz P(final > L_mercado); acha-se a média do que falta que reproduz isso e calcula-se a chance
 // na linha da casa. Só informa e compara: não muda a justa.
@@ -15,8 +15,14 @@ const NOMES = { // sigla da ESPN → nome do PropLine
   OKC: "Oklahoma City Thunder", ORL: "Orlando Magic", PHI: "Philadelphia 76ers", PHX: "Phoenix Suns", POR: "Portland Trail Blazers",
   SAC: "Sacramento Kings", SA: "San Antonio Spurs", TOR: "Toronto Raptors", UTAH: "Utah Jazz", WSH: "Washington Wizards" };
 export const CASAS_MERCADO = { dk: "DK", fd: "FD" };
-const INTERVALO = 12e3;
+// 30/11/2026 (usuário: odds a cada ~10 s, com 5–7 abas abertas): o Painel/Casa × Painel/Celular redesenham a cada 10 s; o
+// mercado é buscado por UMA aba e as outras usam a mesma resposta (localStorage), para não multiplicar as consultas à cota
+const INTERVALO = 8e3;
 const ST = { relay: null, em: 0, d: null, erro: null, pedindo: null };
+const CH_DADOS = "traderpoly.mk.vivo", CH_TRAVA = "traderpoly.mk.buscando";
+function lerCompartilhado() {
+  try { const x = JSON.parse(localStorage.getItem(CH_DADOS) || "null"); return x?.em && x.d && Date.now() - x.em < 300e3 ? x : null; } catch { return null; }
+}
 
 async function relay() {
   if (ST.relay != null) return ST.relay;
@@ -29,8 +35,21 @@ async function relay() {
 // {jogos:[{id, casa, fora, inicio, vivo, j:{nome:{id, time, dk:{k:[L, O, U, t, susp]}, fd:{…}}}}], em} ou null
 export async function mercadoVivo() {
   if (ST.d && Date.now() - ST.em < INTERVALO) return ST.d;
+  const c = lerCompartilhado(); // outra aba buscou há pouco: usa a dela
+  if (c && c.em > ST.em) { ST.d = c.d; ST.em = c.em; ST.erro = c.erro || null; if (Date.now() - ST.em < INTERVALO) return ST.d; }
+  let trava = 0;
+  try { trava = +localStorage.getItem(CH_TRAVA) || 0; } catch { /* sem armazenamento */ }
+  if (ST.d && Date.now() - trava < 6e3) { // outra aba está buscando agora: espera a resposta dela (até 2 s), senão a anterior
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const n = lerCompartilhado();
+      if (n && n.em > ST.em) { ST.d = n.d; ST.em = n.em; ST.erro = n.erro || null; break; }
+    }
+    return ST.d;
+  }
   if (ST.pedindo) return ST.pedindo;
   ST.pedindo = (async () => {
+    try { localStorage.setItem(CH_TRAVA, String(Date.now())); } catch { /* sem armazenamento */ }
     const base = await relay();
     if (!base) { ST.erro = "sem relay configurado"; return ST.d; }
     try {
@@ -41,7 +60,9 @@ export async function mercadoVivo() {
       const d = await r.json();
       if (d.erro) { ST.erro = d.erro; return ST.d; }
       ST.d = d; ST.erro = d.aviso || null; ST.em = Date.now();
+      try { localStorage.setItem(CH_DADOS, JSON.stringify({ em: ST.em, d, erro: ST.erro })); } catch { /* cheio: cada aba busca a sua */ }
     } catch (e) { ST.erro = String(e.message || e); }
+    try { localStorage.removeItem(CH_TRAVA); } catch { /* sem armazenamento */ }
     return ST.d;
   })();
   try { return await ST.pedindo; } finally { ST.pedindo = null; }

@@ -93,9 +93,10 @@ function trocarAba(nova) {
 
 (async () => {
   for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => trocarAba(b.dataset.aba);
-  setInterval(() => { if (aba === "painel") mostrarPainel($("#painel"), DIA, espn); }, 30e3);
-  setInterval(() => { if (aba === "cel") mostrarCelular($("#cel"), DIA, espn); }, 30e3);
-  setInterval(() => { if (aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn); }, 30e3);
+  // 30/11/2026: a cada 10 s (antes 30 s; usuário quer as odds da FD frescas). Aba escondida não busca nada.
+  setInterval(() => { if (aba === "painel") mostrarPainel($("#painel"), DIA, espn); }, 10e3);
+  setInterval(() => { if (aba === "cel") mostrarCelular($("#cel"), DIA, espn); }, 10e3);
+  setInterval(() => { if (aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn); }, 10e3);
   setInterval(conferirVersao, 120e3);
   // aba Casa × Painel: captura chegando pelo endereço (#campeon=…, coletor "Abrir a comparação") ou gravada pela página
   // de props em outra janela (evento storage) → mostra na hora

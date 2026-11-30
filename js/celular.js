@@ -170,9 +170,9 @@ export async function mostrarCelular(el, dia, espn, forcar = false) {
     if (sumG?.header?.competitions?.[0]?.status?.type?.state === "in") await atualizarMercado(g).catch(() => null);
     CEL.parada = paradaDe(g.id, sumG?.header?.competitions?.[0]?.status, sumG?.plays);
     const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    // o redesenho a cada 30 s não pode jogar a tela para o topo nem a faixa de jogos para o começo
+    // o redesenho a cada 10 s não pode jogar a tela para o topo nem a faixa de jogos para o começo
     const rolagem = scrollY, faixa = vivo.querySelector(".cel-jogos")?.scrollLeft, mesmo = CEL.ultimo === g.id;
-    vivo.innerHTML = `${faixaJogos(dia)}${celularHtml(g, sumG, CEL.parada)}<p class="cel-rodape muted">atualizado às ${hora} (a cada 30 s) · análise das ${horaAnalise(dia)} · toque no jogador para detalhes e no chip para ver o que ele diz · a mesma conta do Painel</p>`;
+    vivo.innerHTML = `${faixaJogos(dia)}${celularHtml(g, sumG, CEL.parada)}<p class="cel-rodape muted">atualizado às ${hora} (a cada 10 s) · análise das ${horaAnalise(dia)} · toque no jogador para detalhes e no chip para ver o que ele diz · a mesma conta do Painel</p>`;
     scrollTo(0, rolagem);
     const fx = vivo.querySelector(".cel-jogos"), bt = fx?.querySelector('button[aria-pressed="true"]');
     if (fx) fx.scrollLeft = mesmo && faixa != null ? faixa : bt ? bt.offsetLeft - (fx.clientWidth - bt.offsetWidth) / 2 : 0;
