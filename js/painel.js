@@ -1225,32 +1225,39 @@ export function evFD(e) {
 // s = {t, quadra, tit, feito, L, ritmo (feito ÷ pré × min jogados ÷ previstos, com 6+ min), rpts (o mesmo em pontos), me
 // (min previstos), ev, odd}. As regras se SOBREPÕEM (a mesma aposta cumpre várias): os ROIs não se somam; vale a mais forte.
 const Q34 = (s) => s.t >= 1440, TQ = (s) => s.quadra && s.tit, TB = (s) => !s.quadra && s.tit;
+// 01/12/2026 (pedido do usuário, depois da reprodução da temporada em tempo real, nba_pbp/replay_fd.py regras_replay): ROI
+// e metades REALISTAS = código do site no ritmo dele (redesenho 10 s, ESPN a cada 30 s com atraso), odd real da FD 30 s
+// depois, regra ACESA 30 s na mesma linha antes de valer (FIRME_S); 180 jogos de 06–30/11, metades antes/depois de 18/11.
+// São os mesmos jogos em que as regras foram achadas: ainda otimista. Saíram os Under e o PRA (≈ 0 na reprodução) e a
+// "calibração concorda, forte" (não medida na reprodução). Sem esperar os 30 s as mesmas regras davam a metade disso.
 export const REGRAS_FD = [
-  { k: "ast", lado: "O", nome: "Q3–Q4 + titular em quadra", roi: 0.524, n: 148, m: [0.51, 0.543], c: (s) => Q34(s) && TQ(s) },
-  { k: "ast", lado: "O", nome: "ritmo quente + titular em quadra", roi: 0.513, n: 117, m: [0.457, 0.591], c: (s) => s.ritmo >= 1.3 && TQ(s) },
-  { k: "ast", lado: "O", nome: "só no Q4", roi: 0.508, n: 131, m: [0.523, 0.489], c: (s) => s.t >= 2160 },
-  { k: "ast", lado: "O", nome: "EV ≥ 15%", roi: 0.326, n: 170, m: [0.337, 0.312], c: (s) => s.ev >= 0.15 },
-  { k: "ast", lado: "O", nome: "falta ≤ 1,5 para a linha", roi: 0.322, n: 344, m: [0.304, 0.347], c: (s) => s.L - s.feito <= 1.5 },
-  { k: "reb", lado: "O", nome: "ritmo quente + titular em quadra", roi: 0.519, n: 107, m: [0.676, 0.467], c: (s) => s.ritmo >= 1.3 && TQ(s) },
-  { k: "reb", lado: "O", nome: "ritmo quente (≥ 1,3)", roi: 0.358, n: 201, m: [0.399, 0.34], c: (s) => s.ritmo >= 1.3 },
-  { k: "reb", lado: "O", nome: "Q3–Q4 + está pontuando", roi: 0.325, n: 258, m: [0.401, 0.30], c: (s) => Q34(s) && s.rpts >= 0.7 },
-  // calibração dele (o ±X pp ao lado da justa) concordando com o Over (30/11, estrategias_calibracao.py, calibração só com os
-  // jogos anteriores): +20% (331) × +7% quando discorda; forte (≥ 2 erros-padrão) +26% (78). Selo de fogo a pedido do usuário.
-  { k: "reb", lado: "O", nome: "calibração dele concorda, forte (≥ 2 erros-padrão)", roi: 0.259, n: 78, m: [0.433, 0.233], fogo: true, c: (s) => s.cal > 0 && s.calForte },
-  { k: "reb", lado: "O", nome: "calibração dele concorda (≥ +3 pp)", roi: 0.20, n: 331, m: [0.501, 0.156], fogo: true, c: (s) => s.cal >= 0.03 },
-  { k: "tpm", lado: "O", nome: "fora do Q4 + odd 2,20–2,99", roi: 0.34, n: 167, m: [0.482, 0.228], c: (s) => s.t < 2160 && s.odd >= 2.2 && s.odd < 3 },
-  { k: "tpm", lado: "O", nome: "fora do Q4", roi: 0.269, n: 276, m: [0.22, 0.317], c: (s) => s.t < 2160 },
-  { k: "pts", lado: "O", nome: "titular no banco + Q3–Q4", roi: 0.368, n: 103, m: [0.264, 0.561], c: (s) => TB(s) && Q34(s) },
-  { k: "pts", lado: "O", nome: "titular no banco", roi: 0.247, n: 226, m: [0.132, 0.458], c: TB },
-  { k: "pra", lado: "O", nome: "titular no banco + EV ≥ 10%", roi: 0.501, n: 76, m: [0.529, 0.455], c: (s) => TB(s) && s.ev >= 0.10 },
-  { k: "pra", lado: "O", nome: "titular no banco", roi: 0.334, n: 125, m: [0.355, 0.30], c: TB },
-  { k: "pts", lado: "U", nome: "Q3 + pontuando frio (< 0,7)", roi: 0.152, n: 447, m: [0.21, 0.121], c: (s) => s.t >= 1440 && s.t < 2160 && s.rpts != null && s.rpts < 0.7 },
-  { k: "pts", lado: "U", nome: "reserva no banco", roi: 0.141, n: 348, m: [0.143, 0.139], c: (s) => !s.quadra && !s.tit },
-  { k: "reb", lado: "U", nome: "minutos previstos < 20", roi: 0.233, n: 119, m: [0.31, 0.20], c: (s) => s.me > 0 && s.me < 20 },
-  { k: "tpm", lado: "U", nome: "ainda sem cesta de 3 + odd 2,20–2,99", roi: 0.29, n: 138, m: [0.469, 0.175], c: (s) => s.feito === 0 && s.odd >= 2.2 && s.odd < 3 },
-  { k: "tpm", lado: "U", nome: "ainda sem cesta de 3", roi: 0.174, n: 249, m: [0.211, 0.149], c: (s) => s.feito === 0 },
+  { k: "ast", lado: "O", nome: "Q3–Q4 + titular em quadra", roi: 0.17, n: 372, m: [0.09, 0.24], c: (s) => Q34(s) && TQ(s) },
+  { k: "ast", lado: "O", nome: "ritmo quente + titular em quadra", roi: 0.27, n: 239, m: [0.15, 0.36], c: (s) => s.ritmo >= 1.3 && TQ(s) },
+  { k: "ast", lado: "O", nome: "só no Q4", roi: 0.17, n: 240, m: [0.18, 0.16], c: (s) => s.t >= 2160 },
+  { k: "ast", lado: "O", nome: "EV ≥ 15%", roi: 0.26, n: 287, m: [0.32, 0.20], c: (s) => s.ev >= 0.15 },
+  { k: "ast", lado: "O", nome: "falta ≤ 1,5 para a linha", roi: 0.20, n: 529, m: [0.16, 0.23], c: (s) => s.L - s.feito <= 1.5 },
+  { k: "reb", lado: "O", nome: "ritmo quente + titular em quadra", roi: 0.21, n: 237, m: [0.34, 0.10], c: (s) => s.ritmo >= 1.3 && TQ(s) },
+  { k: "reb", lado: "O", nome: "ritmo quente (≥ 1,3)", roi: 0.13, n: 311, m: [0.22, 0.05], c: (s) => s.ritmo >= 1.3 },
+  { k: "reb", lado: "O", nome: "Q3–Q4 + está pontuando", roi: 0.10, n: 512, m: [0.16, 0.04], c: (s) => Q34(s) && s.rpts >= 0.7 },
+  // calibração dele (o ±X pp ao lado da justa) concordando com o Over (30/11, estrategias_calibracao.py). Selo de fogo a pedido do usuário.
+  { k: "reb", lado: "O", nome: "calibração dele concorda (≥ +3 pp)", roi: 0.15, n: 571, m: [0.23, 0.08], fogo: true, c: (s) => s.cal >= 0.03 },
+  { k: "tpm", lado: "O", nome: "fora do Q4 + odd 2,20–2,99", roi: 0.08, n: 453, m: [0.04, 0.11], c: (s) => s.t < 2160 && s.odd >= 2.2 && s.odd < 3 },
+  { k: "tpm", lado: "O", nome: "fora do Q4", roi: 0.06, n: 593, m: [0.05, 0.08], c: (s) => s.t < 2160 },
+  { k: "pts", lado: "O", nome: "titular no banco + Q3–Q4", roi: 0.34, n: 178, m: [0.23, 0.44], c: (s) => TB(s) && Q34(s) },
+  { k: "pts", lado: "O", nome: "titular no banco", roi: 0.29, n: 323, m: [0.21, 0.37], c: TB },
 ];
 export const ROI_FORTE = 0.27;
+// regra só vale depois de ficar acesa FIRME_S segundos seguidos na mesma linha e no mesmo lado (ao vivo; no simulador o
+// quadro é parado e vale na hora). Na reprodução, 60% dos gatilhos duravam ≤ 30 s e eram os que perdiam.
+export const FIRME_S = 30;
+const ACESA = new Map(); // chave (jogador|estatística|casa) → {L, lado, t0, ult}
+function firmeza(chave, L, lado, agora) {
+  const x = ACESA.get(chave);
+  // redesenho a cada 10 s: mais de 16 s sem a regra acesa (aba parada, linha velha, lance recente) recomeça a contagem
+  if (!x || x.L !== L || x.lado !== lado || agora - x.ult > 16000) { ACESA.set(chave, { L, lado, t0: agora, ult: agora }); return 0; }
+  x.ult = agora;
+  return (agora - x.t0) / 1000;
+}
 // calibração dele agora (o mesmo ±X pp do site: situação + minuto, situação, jogo todo; sem este jogo) → {cal, calForte}
 export function calRegra(aid, k, gid, quadra, mg, t) {
   const c = calJog(aid, k, gid, { q: quadra ? 1 : 0, p: sitPlacar(mg), t });
@@ -1264,16 +1271,22 @@ const AVISO_CAL = { reb: "+0,3%", ast: "+8%", pra: "−1%" };
 // ritmo como no teste: feito ÷ (linha pré-jogo × minutos jogados ÷ previstos), só com 6+ min jogados
 export const ritmoRegra = (feito, pre, jog, me) => (jog >= 6 && me > 0 && pre > 0 ? feito / ((pre * jog) / me) : null);
 // regras que valem para uma linha: s = {k, evO, evU, O, U, t, quadra, tit, feito, L, ritmo, rpts, me, pega, casa}
+// s.chave (jogador|estatística|casa) e s.vivo (false no simulador) ligam a espera de FIRME_S s
 export function regrasFD(s) {
   if (!s || (s.casa && s.casa !== "fd")) return null; // validadas com a FanDuel (com a DK de reserva, fica sem)
   const lado = (s.evO ?? -9) >= (s.evU ?? -9) ? "O" : "U";
   const ev = lado === "O" ? s.evO : s.evU;
-  if (!(ev >= 0.06) || !(s.t > 0 && s.t < 2880)) return null;
+  const apaga = () => { if (s.chave) ACESA.delete(s.chave); return null; };
+  if (!(ev >= 0.06) || !(s.t > 0 && s.t < 2880)) return apaga();
   const st = { ...s, lado, ev, odd: lado === "O" ? s.O : s.U };
   const lista = REGRAS_FD.filter((g) => g.k === s.k && g.lado === lado && g.c(st)).sort((a, b) => b.roi - a.roi);
   const aviso = lado === "O" && AVISO_CAL[s.k] && s.cal != null && s.cal <= -0.10 ? s.cal : null;
+  if (!lista.length || s.pega === false) apaga();
   if (!lista.length && aviso == null) return null;
-  return { lado, ev, lista, melhor: lista[0] || null, aviso, k: s.k, pega: s.pega !== false,
+  // espera: ao vivo a regra só "pega" depois de FIRME_S s acesa na mesma linha (no simulador vale na hora)
+  const seg = lista.length && s.pega !== false && s.vivo !== false && s.chave ? firmeza(s.chave, s.L, lado, s.agora ?? Date.now()) : null;
+  const firmando = seg != null && seg < FIRME_S ? Math.floor(seg) : null;
+  return { lado, ev, lista, melhor: lista[0] || null, aviso, k: s.k, pega: s.pega !== false && firmando == null, firmando,
     forte: aviso == null && lista.some((g) => g.roi > ROI_FORTE || g.fogo) };
 }
 // 26,9% aparece com a casa decimal (o corte do destaque especial é "acima de 27%")
@@ -1282,13 +1295,13 @@ export function regrasTxt(rg, ondeCasa = "FD") {
   const l = rg.lado === "O" ? "Over" : "Under";
   const av = rg.aviso != null ? `⚠ Calibração dele ${Math.round(100 * rg.aviso)} pp (a nossa justa costuma ficar ALTA para ele): no teste, Over com EV ≥ 6% nesses casos rendeu ${AVISO_CAL[rg.k]}, contra +20% a +46% nas outras faixas — sem destaque especial.` : "";
   if (!rg.lista.length) return av + "\nHistórico, não garantia.";
-  return (av ? av + "\n\n" : "") + `Regra${rg.lista.length > 1 ? "s" : ""} validada${rg.lista.length > 1 ? "s" : ""} contra a FD (2026-27, 269 jogos; aposta na odd da FD 30 s depois, EV ≥ 6% no lado; passou nas duas metades da temporada):\n`
-    + rg.lista.map((g) => `• ${l} · ${g.nome}: ROI ${pctR(g.roi)} em ${g.n} apostas (1ª metade ${pctR(g.m[0])}, 2ª ${pctR(g.m[1])})`).join("\n")
+  return (av ? av + "\n\n" : "") + `Regra${rg.lista.length > 1 ? "s" : ""} contra a FD (reprodução em tempo real com o código do site, 180 jogos de 06–30/11; odd da FD 30 s depois, EV ≥ 6% no lado, regra acesa ${FIRME_S} s na mesma linha antes de apostar; são os jogos em que as regras foram achadas, ainda otimista):\n`
+    + rg.lista.map((g) => `• ${l} · ${g.nome}: ROI ${pctR(g.roi)} em ${g.n} apostas (até 17/11 ${pctR(g.m[0])}, depois ${pctR(g.m[1])})`).join("\n")
     + (rg.lista.length > 1 ? `\nAs regras se SOBREPÕEM: boa parte das apostas cumpre mais de uma ao mesmo tempo — os ROIs NÃO se somam; vale o da mais forte (${pctR(rg.melhor.roi)}).` : "")
     + (rg.forte ? (rg.lista.some((g) => g.roi > ROI_FORTE) ? "\nROI acima de 27%: destaque especial." : "\nCalibração concordando: destaque especial (selo de fogo).") : "")
     + (ondeCasa !== "FD" ? `\nAqui com a odd da ${ondeCasa}; o teste foi com a odd da FD.` : "")
-    + (!rg.pega ? "\nAgora a linha não pega (lance dele há ≤ 30 s ou a casa ainda não mexeu depois do lance): espere." : "")
-    + (rg.lado === "U" ? "\nUnder: só estes bolsões se sustentaram; o Under em geral ficou ≈ 0." : "")
+    + (rg.firmando != null ? `\nAcesa há ${rg.firmando} s: espere completar ${FIRME_S} s na mesma linha (os gatilhos que acendem e somem em menos de ${FIRME_S} s perderam na reprodução).`
+      : !rg.pega ? "\nAgora a linha não pega (lance dele há ≤ 30 s ou a casa ainda não mexeu depois do lance): espere." : "")
     + "\nHistórico, não garantia: confira rotação e notícia.";
 }
 export function regraBadge(rg, ondeCasa = "FD") {
@@ -1296,7 +1309,8 @@ export function regraBadge(rg, ondeCasa = "FD") {
   const av = rg.aviso != null ? `<div class="pc-rg aviso" title="${esc(regrasTxt(rg, ondeCasa))}"><span>⚠ cal ${Math.round(100 * rg.aviso)}pp</span></div>` : "";
   if (!rg.lista.length) return av;
   const extra = rg.lista.length - 1;
-  return av + `<div class="pc-rg${rg.forte ? " forte" : ""}${rg.pega ? "" : " espera"}" title="${esc(regrasTxt(rg, ondeCasa))}"><span>${!rg.pega ? "⏳" : rg.forte ? "🔥" : "📐"} ${pctR(rg.melhor.roi)}</span> <small>regra${extra ? ` · +${extra} sobreposta${extra > 1 ? "s" : ""}` : ""}</small></div>`;
+  const rot = rg.firmando != null ? `firmando ${rg.firmando}/${FIRME_S} s` : `regra${extra ? ` · +${extra} sobreposta${extra > 1 ? "s" : ""}` : ""}`;
+  return av + `<div class="pc-rg${rg.forte && rg.pega ? " forte" : ""}${rg.pega ? "" : " espera"}" title="${esc(regrasTxt(rg, ondeCasa))}"><span>${!rg.pega ? "⏳" : rg.forte ? "🔥" : "📐"} ${pctR(rg.melhor.roi)}</span> <small>${rot}</small></div>`;
 }
 // linha do mercado embaixo da justa: FD (senão DK) com as duas odds e o EV real; seta quando a nossa justa passa da linha deles
 // 01/12/2026: linha que o site não usa agora (velha, lance há ≤ 30 s, parada/suspensa) — no lugar dela, só ⏸
@@ -1614,7 +1628,8 @@ export function misturarEst(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim 
       const me = x.minEsp || minEspDe(j), jog = ag.jogou ?? b.min ?? 0;
       r.rg = regrasFD({ k, evO: r.evO, evU: r.evU, O: lm.O, U: lm.U, t: rel.t, quadra: !!ag.quadra, tit: !!b.starter, feito: e.feito, L: lm.L, me,
         ritmo: ritmoRegra(e.feito, j.linhas?.[MK_PRE[k]]?.l, jog, me), rpts: ritmoRegra(x.est.pts?.feito ?? 0, j.linhas?.points?.l, jog, me),
-        pega: !lm.velha && !(lm.ue != null && lm.ue <= 30), casa: lm.casa, ...calRegra(j.aid, k, PAINEL.gid, !!ag.quadra, mg, rel.t) });
+        pega: !lm.velha && !(lm.ue != null && lm.ue <= 30), casa: lm.casa, ...calRegra(j.aid, k, PAINEL.gid, !!ag.quadra, mg, rel.t),
+        chave: `${j.aid}|${k}|${lm.casa}`, vivo: !sim, agora: agoraMs });
     }
     e.nossa = e.justa; e.justa = r.justa; e.mk = r;
   }
@@ -1772,11 +1787,11 @@ function gatilhosJogo(g, s, mv) {
     for (const p of Object.values(d.porTime).flat()) {
       for (const [k] of ESTATS) {
         const e = p.x.est[k], f = evFD(e), rg = e?.mk?.rg;
-        const forte = !!(rg?.forte && rg.lado === f?.lado); // regra com ROI > 27% também avisa abaixo de EV 10%
+        const forte = !!(rg?.forte && rg.pega && rg.lado === f?.lado); // regra firme com ROI > 27% também avisa abaixo de EV 10%
         if (!f || !(f.nivel || f.ev >= 0.10 || forte)) continue;
         itens[`${g.id}|${p.j.aid}|${k}`] = { g: g.id, aid: p.j.aid, nome: p.j.nome, k, lado: f.lado, ev: f.ev, odd: f.odd, L: e.mk.L, casa: f.casa,
           nivel: f.nivel || (forte && f.pega ? 1 : 0), ue: e.mk.ue, velha: !!e.mk.velha,
-          rg: rg && rg.lado === f.lado ? { roi: rg.melhor?.roi ?? null, nome: rg.melhor?.nome ?? null, n: rg.lista.length, forte: rg.forte, av: rg.aviso } : null };
+          rg: rg && rg.lado === f.lado && (rg.pega || rg.aviso != null) ? { roi: rg.pega ? rg.melhor?.roi ?? null : null, nome: rg.melhor?.nome ?? null, n: rg.lista.length, forte: rg.forte && rg.pega, av: rg.aviso } : null };
       }
     }
     return { itens, quando: quandoTxt(d.st).replace(" aos ", " ") };

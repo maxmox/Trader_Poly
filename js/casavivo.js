@@ -284,7 +284,8 @@ function jogoHtml(g, s, linhas, d) {
     const xx = est.get(r.j.aid)?.x;
     const me = xx?.minEsp || minEspDe(r.j), jog = ag?.jogou ?? b?.min ?? 0;
     const rg = vivoJ && !segura && ag && (r.ks.length === 1 || r.k === "pra") && r.O && r.U ? regrasFD({ k: r.k, evO, evU, O: r.O, U: r.U, t: rel.t, quadra: !!ag.quadra, tit: !!b?.starter, feito, L: r.L, me,
-      ritmo: ritmoRegra(feito, r.j.linhas?.[{ pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" }[r.k]]?.l, jog, me), rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t) }) : null;
+      ritmo: ritmoRegra(feito, r.j.linhas?.[{ pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" }[r.k]]?.l, jog, me), rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t),
+      chave: `${r.j.aid}|${r.k}|casa:${r.casa}`, vivo: true }) : null;
     if (rg?.lista.length) temRegra = true;
     const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", rg?.pega && rg.lista.length ? `rg${rg.forte ? " rg-forte" : ""}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
     const evTxt = `${ladoO ? "Over" : "Under"} ${evm >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * evm))}%`;
