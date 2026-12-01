@@ -275,19 +275,22 @@ function jogoHtml(g, s, linhas, d) {
     // sem destaque, ⏳ (como no Painel). Substitui o fundo verde antigo de EV ≥ 5%.
     const ladoO = (evO ?? -9) >= (evU ?? -9);
     const uMs = vivoJ ? Math.max(0, ...(r.k === "pra" ? ["pra"] : r.ks).map((k) => ult?.[String(r.j.aid)]?.[k] || 0)) : 0;
-    const ue = uMs ? Math.round((agoraMs - uMs) / 1000) : null, segura = ue != null && ue <= 30;
+    // 01/12/2026 (usuário, rodada de 30/11): linha da casa capturada ANTES do último lance dele nesta estatística = linha de
+    // antes do lance (a casa já mexeu ou suspendeu) → sem EV nem regra até capturar de novo; lance há ≤ 30 s idem
+    const ue = uMs ? Math.round((agoraMs - uMs) / 1000) : null, antesLance = !!(vivoJ && uMs && r.em && r.em < uMs);
+    const segura = (ue != null && ue <= 30) || antesLance;
     const nivel = !vivoJ || segura ? 0 : nivelEV(evm);
     // regras refinadas (30/11): a mesma situação do Painel, com a odd DESTA casa (o teste foi com a da FD)
     const xx = est.get(r.j.aid)?.x;
     const me = xx?.minEsp || minEspDe(r.j), jog = ag?.jogou ?? b?.min ?? 0;
-    const rg = vivoJ && ag && (r.ks.length === 1 || r.k === "pra") && r.O && r.U ? regrasFD({ k: r.k, evO, evU, O: r.O, U: r.U, t: rel.t, quadra: !!ag.quadra, tit: !!b?.starter, feito, L: r.L, me,
+    const rg = vivoJ && !segura && ag && (r.ks.length === 1 || r.k === "pra") && r.O && r.U ? regrasFD({ k: r.k, evO, evU, O: r.O, U: r.U, t: rel.t, quadra: !!ag.quadra, tit: !!b?.starter, feito, L: r.L, me,
       ritmo: ritmoRegra(feito, r.j.linhas?.[{ pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" }[r.k]]?.l, jog, me), rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t) }) : null;
     if (rg?.lista.length) temRegra = true;
     const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", rg?.pega && rg.lista.length ? `rg${rg.forte ? " rg-forte" : ""}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
     const evTxt = `${ladoO ? "Over" : "Under"} ${evm >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * evm))}%`;
     const corEv = ladoO ? "var(--good)" : "var(--bad)";
     const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`
-      : vivoJ && segura && evm >= 0.10 ? `<div class="pc-ev espera" title="Lance dele há ${ue} s nesta estatística: a casa segura a aposta por alguns segundos; espere.">⏳ ${evTxt}</div>` : "";
+      : vivoJ && segura ? `<div class="pc-ev espera" title="${antesLance ? `Esta linha da casa foi capturada às ${hhmm(r.em)}, antes do último lance dele nesta estatística: é a linha de antes do lance (a casa já mexeu ou suspendeu). Sem EV: capture de novo (D).` : `Lance dele há ${ue} s nesta estatística: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`}">⏸ ${antesLance ? "captura antes do lance" : "espere"}</div>` : "";
     return `<tr${cls ? ` class="${cls}"` : ""}${nivel ? ` style="--evc:${corEv}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${sub}</td>
       <td class="n">${r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`

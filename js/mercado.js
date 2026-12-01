@@ -158,12 +158,29 @@ export function ultimosLances(plays) {
 
 // linha da casa para a mistura: FD (mais líquida), senão DK; fica de fora suspensa, sem odds ou já batida (feito > L).
 // velha = a casa não mudou o preço depois do último lance dele nesta estatística; recente = esse lance há ≤ 60 s.
+// 01/12/2026 (usuário, rodada de 30/11; nba_pbp/replay_fd.py): ao vivo a FD muda o preço de cada mercado a cada ~9 s
+// (mediana; p90 31 s) — linha SEM MUDANÇA há mais de PARADA_S é tratada como suspensa (o PropLine não marca as suspensões
+// do meio do jogo; com a bola rolando isso é 17% do tempo de cada mercado) e cai para a outra casa ou fica sem linha.
+export const PARADA_S = 45;
 export function linhaParaMistura(mk, k, feito, ultimo, agora) {
   for (const casa of ["fd", "dk"]) {
     const x = mk?.[casa]?.[k], s = semMargemLinha(x);
     if (!s || s.susp || feito > s.L) continue;
+    const idade = s.t ? Math.round((agora - s.t) / 1000) : null;
+    if (idade != null && idade > PARADA_S) continue;
     return { casa, L: s.L, pc: s.p, velha: !!(ultimo && s.t && s.t < ultimo), recente: !!(ultimo && agora - ultimo <= RECENTE_S * 1000),
-      O: x[1], U: x[2], ue: ultimo ? Math.round((agora - ultimo) / 1000) : null };
+      O: x[1], U: x[2], ue: ultimo ? Math.round((agora - ultimo) / 1000) : null, idade };
+  }
+  return null;
+}
+// a linha que o site NÃO usa agora (para mostrar ⏸ no lugar dela): parada há mais de PARADA_S (suspensa, presumido)
+export function linhaParada(mk, k, agora) {
+  for (const casa of ["fd", "dk"]) {
+    const s = semMargemLinha(mk?.[casa]?.[k]);
+    if (!s) continue;
+    const idade = s.t ? Math.round((agora - s.t) / 1000) : null;
+    if (s.susp || (idade != null && idade > PARADA_S)) return { casa, L: s.L, idade, susp: !!s.susp };
+    return null;
   }
   return null;
 }

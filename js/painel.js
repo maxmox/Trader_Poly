@@ -5,7 +5,7 @@
 import { esc } from "./formato.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
-import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, justaMista } from "./mercado.js";
+import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, linhaParada, PARADA_S, justaMista } from "./mercado.js";
 
 export const ESTATS = [["pts", "PTS", "points"], ["reb", "REB", "rebounds"], ["ast", "AST", "assists"], ["tpm", "3PM", "threes"], ["pra", "PRA", "pra"]];
 const JOGO_S = 2880;
@@ -1299,8 +1299,18 @@ export function regraBadge(rg, ondeCasa = "FD") {
   return av + `<div class="pc-rg${rg.forte ? " forte" : ""}${rg.pega ? "" : " espera"}" title="${esc(regrasTxt(rg, ondeCasa))}"><span>${!rg.pega ? "⏳" : rg.forte ? "🔥" : "📐"} ${pctR(rg.melhor.roi)}</span> <small>regra${extra ? ` · +${extra} sobreposta${extra > 1 ? "s" : ""}` : ""}</small></div>`;
 }
 // linha do mercado embaixo da justa: FD (senão DK) com as duas odds e o EV real; seta quando a nossa justa passa da linha deles
+// 01/12/2026: linha que o site não usa agora (velha, lance há ≤ 30 s, parada/suspensa) — no lugar dela, só ⏸
+export function esperaTxt(w) {
+  const c = CASAS_MERCADO[w.casa] || "casa";
+  return w.motivo === "velha" ? `A ${c} ainda não mexeu a linha (${num(w.L)}) depois do último lance dele: é a linha de antes do lance. Sem EV até ela atualizar.`
+    : w.motivo === "lance" ? `Lance dele há ${w.ue} s: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`
+      : w.motivo === "suspensa" ? `A ${c} suspendeu esta linha. Sem EV até ela voltar.`
+        : `A ${c} não muda esta linha há ${w.idade} s (ao vivo ela mexe a cada ~9 s): provavelmente suspensa. Sem EV até voltar a mexer.`;
+}
+const esperaCel = (w) => `<div class="pc-mk espera" title="${esc(esperaTxt(w))}">⏸ ${CASAS_MERCADO[w.casa] || ""} ${w.motivo === "velha" || w.motivo === "lance" ? "atualizando" : "suspensa"}</div>`;
 function mkCel(aid, k, justa, e = null) {
   const pj = PAINEL.mkOn ? PAINEL.mkJ?.j?.[aid] : null;
+  if (PAINEL.mkOn && e?.mkEspera && !e.mk) return esperaCel(e.mkEspera);
   const f = PAINEL.mkOn ? evFD(e) : null;
   if (f) {
     const m = e.mk, cor = f.lado === "O" ? "var(--good)" : "var(--bad)";
@@ -1578,9 +1588,18 @@ export function misturarEst(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim 
     let lm = null;
     if (sim) {
       const v = fonte[k];
-      if (v && !(e.feito > v[1])) lm = { casa: v[0] ? "dk" : "fd", L: v[1], pc: v[2], velha: !!v[3], recente: !!v[4], O: v[5] ?? null, U: v[6] ?? null, ue: v[7] ?? null };
-    } else lm = linhaParaMistura(fonte, k, e.feito, ult?.[String(j.aid)]?.[k], agoraMs);
+      if (v && !(e.feito > v[1]) && !(v[8] != null && v[8] > PARADA_S)) lm = { casa: v[0] ? "dk" : "fd", L: v[1], pc: v[2], velha: !!v[3], recente: !!v[4], O: v[5] ?? null, U: v[6] ?? null, ue: v[7] ?? null, idade: v[8] ?? null };
+      else if (v && v[8] != null && v[8] > PARADA_S) e.mkEspera = { casa: v[0] ? "dk" : "fd", L: v[1], motivo: "parada", idade: v[8] };
+    } else {
+      lm = linhaParaMistura(fonte, k, e.feito, ult?.[String(j.aid)]?.[k], agoraMs);
+      if (!lm) { const pz = linhaParada(fonte, k, agoraMs); if (pz) e.mkEspera = { ...pz, motivo: pz.susp ? "suspensa" : "parada" }; }
+    }
     if (!lm) continue;
+    // 01/12/2026 (usuário, rodada de 30/11: "ele pega um rebote, a ESPN registra e a linha da FD continua a mesma — usar
+    // ela agora é absurdo, retira a linha e espera atualizarem"): linha de antes do último lance dele (velha) ou lance há
+    // ≤ 30 s (a casa segura a aposta) fica FORA — sem mistura, sem EV, sem regra; a célula mostra ⏸ até a casa atualizar
+    // (antes aparecia ⏳ com o EV; na reprodução de 30/11 60% dos gatilhos duravam ≤ 30 s)
+    if (lm.velha || (lm.ue != null && lm.ue <= 30)) { e.mkEspera = { casa: lm.casa, L: lm.L, motivo: lm.velha ? "velha" : "lance", ue: lm.ue }; continue; }
     const ctx = { quadra: !!ag.quadra, tit: !!b.starter, mg, pre: j.linhas?.[MK_PRE[k]] ?? null };
     const r = justaMista(tab, j.aid, rel.t, k, e, ctx, lm);
     if (!r) continue;

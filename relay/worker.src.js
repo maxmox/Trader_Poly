@@ -381,7 +381,11 @@ function plCompactarVivo(eventos) {
         const nome = ov.description || un.description;
         const p = (j[nome] ||= { id: ov.player_id || null, time: ov.player_team || null });
         const t = Date.parse(ov.last_change_at || m.last_update || "") || null;
-        (p[casa] ||= {})[k] = [ov.point, plDec(ov.price), plDec(un.price), t, m.suspended_at ? 1 : 0];
+        // 01/12/2026 (docs do PropLine): saída com last_seen_at mais antigo que o last_update do mercado já não está sendo
+        // oferecida pela casa (retirada) → vai como suspensa
+        const upd = Date.parse(m.last_update || "") || 0;
+        const fora = [ov, un].some((o) => { const v = Date.parse(o.last_seen_at || "") || 0; return v && upd && v < upd - 1000; });
+        (p[casa] ||= {})[k] = [ov.point, plDec(ov.price), plDec(un.price), t, m.suspended_at || fora ? 1 : 0];
       }
     }
     jogos.push({ id: e.id, casa: e.home_team, fora: e.away_team, inicio: e.commence_time, vivo: !!e.live, j });
@@ -498,7 +502,7 @@ export default {
     if (url.pathname === "/pl/cota") {
       const u = await plContar(env);
       return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, teto_total: +(env.PL_TETO_TOTAL || 22000),
-        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-11-30c" });
+        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-12-01" });
     }
 
     const [, host, ...resto] = url.pathname.split("/");
