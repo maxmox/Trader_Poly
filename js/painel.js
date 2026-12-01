@@ -1245,6 +1245,24 @@ export const REGRAS_FD = [
   { k: "tpm", lado: "O", nome: "fora do Q4", roi: 0.06, n: 593, m: [0.05, 0.08], c: (s) => s.t < 2160 },
   { k: "pts", lado: "O", nome: "titular no banco + Q3–Q4", roi: 0.34, n: 178, m: [0.23, 0.44], c: (s) => TB(s) && Q34(s) },
   { k: "pts", lado: "O", nome: "titular no banco", roi: 0.29, n: 323, m: [0.21, 0.37], c: TB },
+  // P+R, P+A e R+A (01/12/2026, pedido do usuário; combo_fd.py replay): EV pela justa MISTA da combinação com a linha da FD
+  // dela (comboMisto), a mesma reprodução em tempo real (180 jogos, odd da FD 30 s depois, acesa 30 s). Ficaram as que
+  // passaram com IC 95% > 0 e as duas metades positivas. A nossa chance de combinação SOZINHA não ganhou em nada (−2% a +4%).
+  { k: "pa", lado: "O", nome: "EV ≥ 10%", roi: 0.44, n: 123, m: [0.40, 0.49], c: (s) => s.ev >= 0.10 },
+  { k: "pa", lado: "O", nome: "Q3–Q4", roi: 0.32, n: 101, m: [0.15, 0.55], c: Q34 },
+  { k: "pa", lado: "O", nome: "jogo parelho (placar ≤ 6)", roi: 0.31, n: 140, m: [0.31, 0.31], c: (s) => Math.abs(s.mg ?? 99) <= 6 },
+  { k: "pa", lado: "O", nome: "EV ≥ 6%", roi: 0.22, n: 268, m: [0.11, 0.29], c: () => true },
+  { k: "pr", lado: "O", nome: "titular no banco + Q3–Q4", roi: 0.32, n: 102, m: [0.13, 0.56], c: (s) => TB(s) && Q34(s) },
+  { k: "pr", lado: "O", nome: "titular no banco", roi: 0.24, n: 233, m: [0.20, 0.27], c: TB },
+  { k: "pr", lado: "O", nome: "jogo parelho (placar ≤ 6)", roi: 0.16, n: 218, m: [0.09, 0.21], c: (s) => Math.abs(s.mg ?? 99) <= 6 },
+  { k: "pr", lado: "O", nome: "Q1–Q2", roi: 0.15, n: 303, m: [0.08, 0.20], c: (s) => s.t < 1440 },
+  { k: "ra", lado: "O", nome: "EV ≥ 10%", roi: 0.32, n: 210, m: [0.22, 0.43], c: (s) => s.ev >= 0.10 },
+  { k: "ra", lado: "O", nome: "titular no banco + Q3–Q4", roi: 0.26, n: 119, m: [0.21, 0.30], c: (s) => TB(s) && Q34(s) },
+  { k: "ra", lado: "O", nome: "Q3–Q4", roi: 0.235, n: 225, m: [0.22, 0.26], c: Q34 },
+  { k: "ra", lado: "O", nome: "falta ≤ 2,5 para a linha", roi: 0.23, n: 227, m: [0.25, 0.22], c: (s) => s.L - s.feito <= 2.5 },
+  { k: "ra", lado: "O", nome: "titular no banco", roi: 0.22, n: 242, m: [0.27, 0.18], c: TB },
+  { k: "ra", lado: "O", nome: "EV ≥ 6%", roi: 0.185, n: 395, m: [0.19, 0.18], c: () => true },
+  { k: "ra", lado: "U", nome: "EV ≥ 6%", roi: 0.10, n: 617, m: [0.12, 0.09], c: () => true },
 ];
 export const ROI_FORTE = 0.27;
 // regra só vale depois de ficar acesa FIRME_S segundos seguidos na mesma linha e no mesmo lado (ao vivo; no simulador o
@@ -1633,6 +1651,64 @@ export function misturarEst(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim 
     }
     e.nossa = e.justa; e.justa = r.justa; e.mk = r;
   }
+  comboMisto(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim);
+}
+// ---------- P+R, P+A e R+A com a FanDuel ao vivo (01/12/2026, pedido do usuário: são os mercados em que as casas ainda o
+// deixam apostar com liquidez; nba_pbp/combo_fd.py, 285 jogos) ----------
+// A nossa chance da combinação (as duas justas NOSSAS, variâncias somadas) perde da FD sozinha (log-loss +0,013 a +0,014);
+// misturada — logit p = logit pFD + w·(logit nossa − logit pFD), w ajustado na temporada (0,35 no 1º tempo, 0,30 no Q3,
+// 0,20–0,25 no Q4) — ganha dela. A justa mista = as duas partes escaladas pelo mesmo fator até reproduzir p na linha da
+// FD; a chance em qualquer outra linha (a da sua casa) sai dela. Só a FD (os pesos são dela). Linha velha (a FD não mexeu
+// depois do último lance dele em qualquer das duas estatísticas) ou lance há ≤ 30 s: fora, como nas simples.
+export const COMBOS = { pr: ["pts", "reb"], pa: ["pts", "ast"], ra: ["reb", "ast"] };
+const W_COMBO = { pr: [0.35, 0.30, 0.20], pa: [0.35, 0.30, 0.20], ra: [0.35, 0.25, 0.25] };
+const lgC = (p) => { p = Math.min(0.995, Math.max(0.005, p)); return Math.log(p / (1 - p)); };
+// chance (sem o empate) do Over numa linha L com as partes escaladas por s
+function comboChance(tab, aid, t, ks, ms, s, feito, L) {
+  const c = chanceLinha(tab, aid, t, [[ks[0], s * ms[0]], [ks[1], s * ms[1]]], feito, L);
+  return { ...c, pc: c.push > 0 && c.push < 1 ? c.over / (1 - c.push) : c.over };
+}
+// devolve x.combo[kc] = {justa, nossa, p, pn, pc, w, L, O, U, evO, evU, evOn, evUn, s, ks, ms, feito, rg} ou {espera}
+function comboMisto(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim) {
+  x.combo = {};
+  if (!fonte || !ag) return;
+  const uA = ult?.[String(j.aid)];
+  for (const [kc, ks] of Object.entries(COMBOS)) {
+    const e1 = x.est[ks[0]], e2 = x.est[ks[1]];
+    if (e1?.justa == null || e2?.justa == null) continue;
+    const feito = e1.feito + e2.feito;
+    const ms = [Math.max((e1.nossa ?? e1.justa) - e1.feito, 0), Math.max((e2.nossa ?? e2.justa) - e2.feito, 0)];
+    if (ms[0] + ms[1] < 0.1) continue;
+    let lm = null;
+    if (sim) {
+      const v = fonte[kc];
+      if (v && !v[0] && !(feito > v[1]) && !(v[8] != null && v[8] > PARADA_S)) lm = { casa: "fd", L: v[1], pc: v[2], velha: !!v[3], O: v[5] ?? null, U: v[6] ?? null, ue: v[7] ?? null };
+    } else {
+      const um = Math.max(uA?.[ks[0]] || 0, uA?.[ks[1]] || 0) || null;
+      lm = linhaParaMistura({ fd: fonte.fd }, kc, feito, um, agoraMs);
+    }
+    if (!lm || !(lm.O > 1 && lm.U > 1)) continue;
+    if (lm.velha || (lm.ue != null && lm.ue <= 30)) { x.combo[kc] = { espera: { casa: "fd", L: lm.L, motivo: lm.velha ? "velha" : "lance", ue: lm.ue } }; continue; }
+    const t = rel.t, fz = t < 1440 ? 0 : t < 2160 ? 1 : 2, w = W_COMBO[kc][fz];
+    const base = comboChance(tab, j.aid, t, ks, ms, 1, feito, lm.L);
+    const pn = base.pc, p = 1 / (1 + Math.exp(-(lgC(lm.pc) + w * (lgC(pn) - lgC(lm.pc)))));
+    // fator s das duas partes que reproduz p na linha da FD (a chance cresce com s)
+    let lo = 0.02, hi = 12;
+    for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (comboChance(tab, j.aid, t, ks, ms, mid, feito, lm.L).pc < p) lo = mid; else hi = mid; }
+    const s = (lo + hi) / 2, cm = comboChance(tab, j.aid, t, ks, ms, s, feito, lm.L);
+    const r = { justa: feito + s * (ms[0] + ms[1]), nossa: feito + ms[0] + ms[1], p, pn, pc: lm.pc, w, casa: "fd", L: lm.L, O: lm.O, U: lm.U, s, ks, ms, feito, ue: lm.ue,
+      evO: cm.over * lm.O + cm.push - 1, evU: cm.under * lm.U + cm.push - 1, evOn: base.over * lm.O + base.push - 1, evUn: base.under * lm.U + base.push - 1 };
+    const me = x.minEsp || minEspDe(j), jog = ag.jogou ?? b.min ?? 0;
+    const pre = (j.linhas?.[MK_PRE[ks[0]]]?.l ?? NaN) + (j.linhas?.[MK_PRE[ks[1]]]?.l ?? NaN);
+    r.rg = regrasFD({ k: kc, evO: r.evO, evU: r.evU, O: lm.O, U: lm.U, t, quadra: !!ag.quadra, tit: !!b.starter, feito, L: lm.L, me, mg,
+      ritmo: Number.isFinite(pre) ? ritmoRegra(feito, pre, jog, me) : null, rpts: ritmoRegra(x.est.pts?.feito ?? 0, j.linhas?.points?.l, jog, me),
+      pega: true, casa: "fd", chave: `${j.aid}|${kc}|fd`, vivo: !sim, agora: agoraMs });
+    x.combo[kc] = r;
+  }
+}
+// a mesma combinação levada à linha L da sua casa (Casa × Painel): {over, under, push, dp} pela justa mista
+export function comboNaLinha(tab, aid, t, r, L) {
+  return chanceLinha(tab, aid, t, [[r.ks[0], r.s * r.ms[0]], [r.ks[1], r.s * r.ms[1]]], r.feito, L);
 }
 // Simulador: linhas da casa no momento do quadro (data/padroes/sim/mercado/<data>.enc, decifradas com o login)
 export function mercadoSim(m) { PAINEL.mkSim = m || null; }
@@ -1762,7 +1838,7 @@ function jogoHtml(g, s) {
 const AL = { data: null, msgs: [], anunc: {}, ativos: {}, vistos: {}, sums: {}, calc: {}, buscando: new Set(), som: true, soOver: false, ac: null };
 try { AL.som = localStorage.getItem("traderpoly.alertas.som") !== "0"; AL.soOver = localStorage.getItem("traderpoly.alertas.over") === "1"; } catch { /* sem armazenamento */ }
 const AL_REANUNCIA = 180e3, AL_MAX = 60, AL_LINHAS = 6;
-const AL_NOME_K = { pts: "PTS", reb: "REB", ast: "AST", tpm: "3PM", pra: "PRA" };
+const AL_NOME_K = { pts: "PTS", reb: "REB", ast: "AST", tpm: "3PM", pra: "PRA", pr: "P+R", pa: "P+A", ra: "R+A" };
 function alCarregar(data) {
   if (AL.data === data) return;
   Object.assign(AL, { data, msgs: [], anunc: {}, ativos: {}, vistos: {}, sums: {}, calc: {} });
@@ -1792,6 +1868,16 @@ function gatilhosJogo(g, s, mv) {
         itens[`${g.id}|${p.j.aid}|${k}`] = { g: g.id, aid: p.j.aid, nome: p.j.nome, k, lado: f.lado, ev: f.ev, odd: f.odd, L: e.mk.L, casa: f.casa,
           nivel: f.nivel || (forte && f.pega ? 1 : 0), ue: e.mk.ue, velha: !!e.mk.velha,
           rg: rg && rg.lado === f.lado && (rg.pega || rg.aviso != null) ? { roi: rg.pega ? rg.melhor?.roi ?? null : null, nome: rg.melhor?.nome ?? null, n: rg.lista.length, forte: rg.forte && rg.pega, av: rg.aviso } : null };
+      }
+      // 01/12/2026: P+R, P+A e R+A pela mista com a linha da FD da própria combinação (comboMisto)
+      for (const [kc, r] of Object.entries(p.x.combo || {})) {
+        if (r.justa == null) continue;
+        const lado = r.evO >= r.evU ? "O" : "U", ev = lado === "O" ? r.evO : r.evU, rg = r.rg;
+        const forte = !!(rg?.forte && rg.pega && rg.lado === lado), nivel = nivelEV(ev);
+        if (!(nivel || forte)) continue;
+        itens[`${g.id}|${p.j.aid}|${kc}`] = { g: g.id, aid: p.j.aid, nome: p.j.nome, k: kc, lado, ev, odd: lado === "O" ? r.O : r.U, L: r.L, casa: "fd",
+          nivel: nivel || (forte ? 1 : 0), ue: r.ue, velha: false,
+          rg: rg && rg.lado === lado && rg.pega ? { roi: rg.melhor?.roi ?? null, nome: rg.melhor?.nome ?? null, n: rg.lista.length, forte: rg.forte, av: null } : null };
       }
     }
     return { itens, quando: quandoTxt(d.st).replace(" aos ", " ") };

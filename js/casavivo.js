@@ -8,7 +8,7 @@ import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -174,7 +174,8 @@ function mercadoHtml(mk, r) {
 }
 
 // justa (mista com a FD/DK quando houve mistura: sublinhado pontilhado e a conta no título; combos = soma)
-function justaTxt(r, x, justa) {
+function justaTxt(r, x, justa, cbm = null) {
+  if (cbm) return `<b class="pc-mista" title="${esc(`Linha justa mista da combinação: nossa ${num(cbm.nossa)} com a FD ${num(cbm.L)} (Over ${Math.round(100 * cbm.pc)}% sem margem); na linha deles nossa ${Math.round(100 * cbm.pn)}% → mista ${Math.round(100 * cbm.p)}% (peso da nossa ${String(cbm.w).replace(".", ",")}). Sozinha a nossa conta de combinação perde da FD; misturada ganha (285 jogos).`)}">${num(justa)}</b>`;
   const ms = r.ks.map((k) => x?.est?.[k]).filter((e) => e?.mk);
   const e1 = r.ks.length === 1 || r.k === "pra" ? x?.est?.[r.k] : null;
   if (!ms.length && !e1?.mk) return `<b>${num(justa)}</b>`;
@@ -215,7 +216,8 @@ function jogoHtml(g, s, linhas, d) {
     if ((b?.pf ?? 0) >= 6) return { r, fora: "eliminado (6 faltas)" };
     const partes = r.ks.map((k) => x.est[k]);
     if (partes.some((e) => e?.justa == null)) return { r, fora: "sem linha pré-jogo para a base" };
-    const feito = partes.reduce((t, e) => t + e.feito, 0), justa = partes.reduce((t, e) => t + e.justa, 0);
+    const feito = partes.reduce((t, e) => t + e.feito, 0);
+    let justa = partes.reduce((t, e) => t + e.justa, 0);
     const sn = r.ks.length === 1 ? sinalDe(r.j.aid, r.k) : null;
     // chance de acerto pela dispersão (dele e da liga) em volta da linha justa; PRA usa a dispersão própria do PRA
     const ks = r.k === "pra" ? ["pra"] : r.ks;
@@ -226,7 +228,11 @@ function jogoHtml(g, s, linhas, d) {
     const antes = st?.type?.state !== "in" && st?.type?.state !== "post";
     const pre = antes && dk ? chanceLinhaPre(d.cal, r.j.aid, r.k, dk.l, dk.over, r.L) : null;
     // antes do jogo sem linha da DK não há como estimar vantagem (a dispersão sozinha perdeu da DK): sem chance
-    const ch = antes ? pre || { semDK: true, dp: chanceLinha(d.cal, r.j.aid, 0, mus, feito, r.L).dp } : chanceLinha(d.cal, r.j.aid, rel.t, mus, feito, r.L, ag ? { quadra: ag.quadra, tit: !!b?.starter, mg: margem(r.j.time), pre: dk } : null);
+    let ch = antes ? pre || { semDK: true, dp: chanceLinha(d.cal, r.j.aid, 0, mus, feito, r.L).dp } : chanceLinha(d.cal, r.j.aid, rel.t, mus, feito, r.L, ag ? { quadra: ag.quadra, tit: !!b?.starter, mg: margem(r.j.time), pre: dk } : null);
+    // 01/12/2026: P+R, P+A e R+A misturadas com a linha da FD da PRÓPRIA combinação (painel.js comboMisto; combo_fd.py);
+    // sem ela (suspensa, velha, lance recente) fica a soma das justas de cada estatística, como antes
+    const cbm = vivoJ && r.ks.length === 2 && r.k !== "pra" ? x.combo?.[r.k] : null;
+    if (cbm?.justa != null && feito === cbm.feito) { justa = cbm.justa; ch = comboNaLinha(d.cal, r.j.aid, rel.t, cbm, r.L); }
     const evO = r.O && !ch.semDK ? ch.over * r.O + ch.push - 1 : null, evU = r.U && !ch.semDK ? ch.under * r.U + ch.push - 1 : null;
     const cb = !antes && ag && (r.ks.length === 1 || r.k === "pra") ? calibSituacao(d.celulas, r.k, !!b?.starter, !!dk, ag.quadra, margem(r.j.time), rel.t, r.j.aid, r.j.time) : null;
     // mercado ao vivo (30/11): chance da DK e da FanDuel levada à linha da casa, com o que ele já fez e a dispersão dele;
@@ -249,14 +255,14 @@ function jogoHtml(g, s, linhas, d) {
         mk = { livros, over, under, evO: r.O && over != null ? over * r.O + push - 1 : null, evU: r.U && under != null ? under * r.U + push - 1 : null };
       }
     }
-    return { r, feito, justa, sn, ch, evO, evU, ks, cb, mk };
+    return { r, feito, justa, sn, ch, evO, evU, ks, cb, mk, cbm: cbm?.justa != null && feito === cbm.feito ? cbm : null };
   });
   // ordem: maior EV (padrão), maior diferença justa − linha ou nome
   const cmp = { ev: (a, b) => evMax(b) - evMax(a) || Math.abs(b.dif) - Math.abs(a.dif), evm: (a, b) => evMerc(b) - evMerc(a) || evMax(b) - evMax(a), dif: (a, b) => Math.abs(b.dif) - Math.abs(a.dif), nome: (a, b) => a.r.j.nome.localeCompare(b.r.j.nome) || a.r.k.localeCompare(b.r.k) }[ORDEM] || ((a, b) => evMax(b) - evMax(a));
   const ok = rows.filter((w) => !w.fora).map((w) => ({ ...w, dif: w.justa - w.r.L })).sort(cmp);
   let temRegra = false;
   const fora = rows.filter((w) => w.fora);
-  const corpo = ok.map(({ r, feito, justa, dif, sn, ch, evO, evU, cb, mk }) => {
+  const corpo = ok.map(({ r, feito, justa, dif, sn, ch, evO, evU, cb, mk, cbm }) => {
     const { b, ag } = est.get(r.j.aid);
     const dot = ag ? `<span class="dot${ag.quadra ? " on" : ""}" title="${ag.quadra ? "em quadra" : "no banco"}"></span>` : "";
     const naoEntrou = b && !b.min && !ag?.quadra;
@@ -283,8 +289,11 @@ function jogoHtml(g, s, linhas, d) {
     // regras refinadas (30/11): a mesma situação do Painel, com a odd DESTA casa (o teste foi com a da FD)
     const xx = est.get(r.j.aid)?.x;
     const me = xx?.minEsp || minEspDe(r.j), jog = ag?.jogou ?? b?.min ?? 0;
-    const rg = vivoJ && !segura && ag && (r.ks.length === 1 || r.k === "pra") && r.O && r.U ? regrasFD({ k: r.k, evO, evU, O: r.O, U: r.U, t: rel.t, quadra: !!ag.quadra, tit: !!b?.starter, feito, L: r.L, me,
-      ritmo: ritmoRegra(feito, r.j.linhas?.[{ pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" }[r.k]]?.l, jog, me), rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t),
+    // combinações: regras só com a mista da própria combinação (cbm); ritmo contra a soma das duas linhas pré-jogo
+    const MKL = { pts: "points", reb: "rebounds", ast: "assists", tpm: "threes", pra: "pra" };
+    const preK = r.ks.length === 1 || r.k === "pra" ? r.j.linhas?.[MKL[r.k]]?.l : (r.j.linhas?.[MKL[r.ks[0]]]?.l ?? NaN) + (r.j.linhas?.[MKL[r.ks[1]]]?.l ?? NaN);
+    const rg = vivoJ && !segura && ag && (r.ks.length === 1 || r.k === "pra" || cbm) && r.O && r.U ? regrasFD({ k: r.k, evO, evU, O: r.O, U: r.U, t: rel.t, quadra: !!ag.quadra, tit: !!b?.starter, feito, L: r.L, me, mg: margem(r.j.time),
+      ritmo: Number.isFinite(preK) ? ritmoRegra(feito, preK, jog, me) : null, rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t),
       chave: `${r.j.aid}|${r.k}|casa:${r.casa}`, vivo: true }) : null;
     if (rg?.lista.length) temRegra = true;
     const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", rg?.pega && rg.lista.length ? `rg${rg.forte ? " rg-forte" : ""}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
@@ -296,7 +305,7 @@ function jogoHtml(g, s, linhas, d) {
       <td class="n">${r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
-      <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa)} <span class="muted">± ${num(ch.dp)}</span>${sinal}</td>
+      <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa, cbm)} <span class="muted">± ${num(ch.dp)}</span>${sinal}</td>
       <td class="n"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b></td>
       <td class="n">${chanceHtml(ch, evO, evU)}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${suspeito ? `<br><small style="color:var(--warn)" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto demais: confira rotação e notícia</small>` : ""}</td>
       <td class="n cv-mk">${mercadoHtml(mk, r)}</td>
