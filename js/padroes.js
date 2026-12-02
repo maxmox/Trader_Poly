@@ -79,6 +79,7 @@ function trocarAba(nova) {
   $("#painel").hidden = nova !== "painel";
   $("#cel").hidden = nova !== "cel";
   document.body.classList.toggle("aba-cel", nova === "cel");
+  document.body.classList.toggle("aba-casa", nova === "casa"); // 01/12: a Casa × Painel usa mais largura em tela larga
   $("#casa").hidden = nova !== "casa";
   $("#sim").hidden = nova !== "sim";
   $("#cal").hidden = nova !== "cal";
