@@ -2176,18 +2176,29 @@ export function recarregarTabelas() { PAINEL.pol = PAINEL.cm = PAINEL.cal = null
 // "análise das HH:MM" (as duas abas mostram, para ver que estão com a mesma versão)
 export const horaAnalise = (dia) => (dia?.gerado_em ? new Date(dia.gerado_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "?");
 // tabelas do Painel (política dos técnicos, chance de blowout/clutch, calibração da linha justa), baixadas uma vez
-export async function tabelasPainel() {
-  if (!PAINEL.pol) PAINEL.pol = await fetch("data/padroes/cenarios.json", { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}));
-  if (!PAINEL.cm) PAINEL.cm = await fetch("data/padroes/chance_minuto.json", { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}));
+// 01/12/2026 (usuário: o Painel ficou em "carregando…"): as tabelas eram baixadas uma depois da outra e o Painel só
+// desenhava depois da calibração dos jogadores (3,7 MB, ~13 s logo depois de uma publicação). Agora vão em paralelo e,
+// com esperarCj = false (Painel, Celular, Casa × Painel, que se redesenham a cada 10 s), a calibração dos jogadores chega
+// em segundo plano: o "±pp" aparece no redesenho seguinte. O Simulador (desenho único) continua esperando.
+export async function tabelasPainel(esperarCj = true) {
+  const pegar = (u, so200 = false) => fetch(u, { cache: "no-cache" }).then((r) => (so200 && !r.ok ? {} : r.json())).catch(() => ({}));
+  // calibração do jogador ao lado da justa (24/11; refeita todo dia às 13 h pela rotina da calibração)
+  if (!PAINEL.cj && !PAINEL.cjP) {
+    PAINEL.cjP = pegar("data/padroes/calibracao/jogadores.json", true).then((d) => { PAINEL.cj = d; }).finally(() => { PAINEL.cjP = null; });
+  }
   // insights antigos (insights_painel/jogador/time) DESLIGADOS em 11/11: foram medidos contra a justa antiga e contavam
   // duas vezes o que a justa calibrada já tem; o que ainda se sustentou (começo × momento × placar, quente com o time)
   // virou fator da própria justa (calibra_justa.json). Setas, alvos e sinais ficam vazios.
   PAINEL.ins = PAINEL.ins || {}; PAINEL.jog = PAINEL.jog || {}; PAINEL.tim = PAINEL.tim || {};
-  if (!PAINEL.cal) PAINEL.cal = await fetch("data/padroes/calibra_justa.json", { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}));
-  // calibração do jogador ao lado da justa (24/11; refeita todo dia às 13 h pela rotina da calibração)
-  if (!PAINEL.cj) PAINEL.cj = await fetch("data/padroes/calibracao/jogadores.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   // caça ao double-double percebida cedo (26/11): chips 🎯 DD ↑ / 🧊 ↓
-  if (!PAINEL.dd) PAINEL.dd = await fetch("data/padroes/caca_dd.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const [pol, cm, cal, dd] = await Promise.all([
+    PAINEL.pol || pegar("data/padroes/cenarios.json"),
+    PAINEL.cm || pegar("data/padroes/chance_minuto.json"),
+    PAINEL.cal || pegar("data/padroes/calibra_justa.json"),
+    PAINEL.dd || pegar("data/padroes/caca_dd.json", true),
+  ]);
+  Object.assign(PAINEL, { pol, cm, cal, dd });
+  if (esperarCj && PAINEL.cjP) await PAINEL.cjP;
 }
 
 // Simulador (18/11/2026, pedido do usuário): o MESMO quadro do Painel com um summary congelado num momento do jogo
@@ -2215,7 +2226,7 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
   if (!dia || PAINEL.carregando || document.hidden) return;
   PAINEL.carregando = true;
   try {
-    await tabelasPainel();
+    await tabelasPainel(false);
     // duas áreas: a do jogo (refeita a cada 10 s) e a do registro (o formulário não é apagado enquanto se digita)
     if (!el.querySelector("#pn-vivo")) {
       el.innerHTML = `<div id="pn-vivo"><p class="muted">buscando o jogo…</p></div><div id="pn-reg"></div>`;

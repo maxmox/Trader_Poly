@@ -91,7 +91,7 @@ async function carregarDados() {
   if (ST.dados) return ST.dados;
   const ler = (u) => (u.includes("/-.json") ? Promise.resolve({}) : fetch(u, { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}))); // insights antigos desligados (11/11)
   const [cm, ins, jog, pol, tim, cal, celulas, dd] = await Promise.all(["chance_minuto", "-", "-", "cenarios", "-", "calibra_justa", "calibracao/celulas", "caca_dd"].map((n) => ler(`data/padroes/${n}.json`)));
-  await tabelasPainel().catch(() => null); // calibração do jogador por jogo (o mesmo +X pp do Painel)
+  await tabelasPainel(false).catch(() => null); // calibração do jogador por jogo (o mesmo +X pp do Painel)
   return (ST.dados = { cm, ins, jog, pol, tim, cal, celulas, dd });
 }
 

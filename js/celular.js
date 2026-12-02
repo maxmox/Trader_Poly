@@ -133,7 +133,7 @@ export async function mostrarCelular(el, dia, espn, forcar = false) {
   Object.assign(CEL, { dia, espn });
   const redesenhar = (f = false) => { CEL.carregando = false; mostrarCelular(el, CEL.dia, CEL.espn, f); };
   try {
-    await tabelasPainel();
+    await tabelasPainel(false);
     if (!el.querySelector("#cel-vivo")) {
       el.innerHTML = `<div id="cel-vivo" class="cel"><p class="muted">buscando o jogo…</p></div>`;
       const vivoEl = el.querySelector("#cel-vivo");
