@@ -8,17 +8,18 @@ import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra } from "./painel.js";
+import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS } from "./casaauto.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
 const VELHA_MIN = 3;
-const ST = { resumos: new Map(), dados: null, carregando: false };
+const ST = { resumos: new Map(), buscado: new Map(), dados: null, mv: null, carregando: false };
 // ordem da tabela (12/11/2026, usuário: "ordenar por EV, as de maior EV no topo"): ev (padrão) | dif | nome
 let ORDEM = (() => { try { return localStorage.getItem("traderpoly.casa.ordem") || "ev"; } catch { return "ev"; } })();
 const EV_SUSPEITO = 0.3;
-const evMax = (w) => Math.max(w.evO ?? -Infinity, w.evU ?? -Infinity);
-const evMerc = (w) => Math.max(w.mk?.evO ?? -Infinity, w.mk?.evU ?? -Infinity);
+const evMax = (w) => (w.segura ? -Infinity : Math.max(w.evO ?? -Infinity, w.evU ?? -Infinity)); // em espera (⏸) não disputa o topo
+const evMerc = (w) => (w.segura ? -Infinity : Math.max(w.mk?.evO ?? -Infinity, w.mk?.evU ?? -Infinity));
 const num = (v, c = 1) => (v == null || !Number.isFinite(v) ? "–" : Number(v).toFixed(c).replace(".", ","));
 const hhmm = (ms) => new Date(ms).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
@@ -36,8 +37,10 @@ function acharJog(jogadores, texto) {
 
 // linhas da coleta → [{casa, g, j, k, L, O, U, em, mercado}]; o jogo é o da análise do dia com mais jogadores citados
 function linhasDaColeta(coletas, dia) {
-  const out = [], sem = [];
-  for (const [casa, co] of Object.entries(coletas)) for (const ev of co?.eventos || []) {
+  const out = [], sem = [], lendo = new Set();
+  // leitura automática primeiro: o jogo que ela está lendo não usa a captura manual da mesma casa
+  const fila = [...Object.entries(coletasAuto()), ...Object.entries(coletas)].flatMap(([casa, co]) => (co?.eventos || []).map((ev) => [casa, co, ev]));
+  for (const [casa, co, ev] of fila) {
     const textos = (ev.mercados || []).map((m) => m.nome + " " + (m.opcoes || []).map((o) => o.nome).join(" "));
     // captura velha (> 8 h) não entra: jogo de ontem pode cair no de hoje pelo sobrenome (13/11: Overtime das 00:08,
     // "Bridges" de CHA virou Mikal Bridges do NY com EV +42%)
@@ -51,6 +54,8 @@ function linhasDaColeta(coletas, dia) {
     }
     if (max < 2) g = null;
     if (!g) { if ((ev.mercados || []).length) sem.push(`${CASAS[casa] || casa}: ${ev.nome} (nenhum jogador da análise do dia)`); continue; }
+    if (ev.auto) lendo.add(`${casa}|${g.id}`);
+    else if (lendo.has(`${casa}|${g.id}`)) continue;
     ev.mercados.forEach((m, i) => {
       const nm = m.nome.toLowerCase();
       if (PARCIAL.test(nm) || OUTRO.test(nm)) return;
@@ -58,7 +63,7 @@ function linhasDaColeta(coletas, dia) {
       const ks = DE_TIPO[tipo];
       const j = ks && acharJog(g.jogadores, textos[i]);
       if (!j) { sem.push(`${CASAS[casa] || casa}: ${m.nome}`); return; }
-      for (const p of [...(m.pares || []), ...(m.soMais || [])]) out.push({ casa, g, j, k: ks.length === 1 ? ks[0] : tipo, ks, L: p.L, O: p.O, U: p.U, em: ev.em || co.em, mercado: m.nome.split(" | ")[0] });
+      for (const p of [...(m.pares || []), ...(m.soMais || []), ...(m.susp || [])]) out.push({ casa, g, j, k: ks.length === 1 ? ks[0] : tipo, ks, L: p.L, O: p.O, U: p.U, em: m.em || ev.em || co.em, mercado: m.nome.split(" | ")[0], x: p.x || null, ev: ev.nome });
     });
   }
   // escada (várias linhas do mesmo jogador × estatística na mesma casa): fica a linha principal da casa, a de odds mais
@@ -67,12 +72,52 @@ function linhasDaColeta(coletas, dia) {
   for (const r of out) { const k = `${r.casa}|${r.g.id}|${r.j.aid}|${r.k}`; (grupos.get(k) || grupos.set(k, []).get(k)).push(r); }
   const linhas = [...grupos.values()].map((gr) => {
     // marco (só o Mais, Betcoin "8+") só entra se não houver linha com os dois lados; entre marcos, o de odd mais perto de 2
-    const eq = (x) => (x.O && x.U ? Math.abs(1 / x.O - 1 / x.U) : 9 + Math.abs(1 / (x.O || x.U) - 0.5));
+    const eq = (x) => (!x.O && !x.U ? 99 : x.O && x.U ? Math.abs(1 / x.O - 1 / x.U) : 9 + Math.abs(1 / (x.O || x.U) - 0.5));
     const r = gr.reduce((a, b) => (eq(b) < eq(a) ? b : a));
     return { ...r, escada: gr.length };
   });
   return { linhas, sem: [...new Set(sem)] };
 }
+
+// leitura automática: por que a linha não vale agora (texto curto, explicação) ou null. "Atual" é o feito que a PRÓPRIA casa
+// mostra na linha (só ao vivo): diferente do nosso, um dos dois está atrasado e o EV é falso
+function esperaAuto(r, feito, vivoJ, st, uMs, agora) {
+  const x = r.x;
+  if (!x) return null;
+  const s = Math.round((agora - x.vivo) / 1000);
+  if (agora - x.vivo > SEM_SINAL_MS) return ["sem leitura", `A janela da casa não responde há ${s} s (fechada, minimizada ou dormindo). Sem EV até voltar.`];
+  if (!r.O && !r.U) return ["suspensa", "A casa suspendeu os dois lados desta linha."];
+  if (!vivoJ) return null;
+  if (x.at != null && x.at > feito) return ["Painel atrasado", `A casa já conta ${x.at} e a ESPN ainda ${feito}: a linha justa não viu o último lance. Sem EV até a ESPN chegar.`];
+  if (x.at != null && x.at < feito) return ["casa atrasada", `A casa ainda conta ${x.at} e a ESPN já ${feito}: linha de antes do lance, a casa deve mexer ou suspender.`];
+  // a hora que vale é a da última MUDANÇA da linha (a da leitura é sempre agora); com o "Atual" já igual, folga de 8 s, porque
+  // a casa pode mexer antes da hora oficial do lance
+  if (uMs && x.mudou < uMs - (x.at != null ? 8000 : 0)) return ["antes do lance", `Esta linha não muda desde ${hhmmss(x.mudou)}, antes do último lance dele nesta estatística (${hhmmss(uMs)}).`];
+  const parado = /HALFTIME|END_PERIOD|END_OF/i.test(st?.type?.name || "");
+  if (x.oc && !parado && agora - x.um > 60e3) return ["aba parada", `A janela da casa está escondida e a página não muda há ${Math.round((agora - x.um) / 1000)} s: pode ter parado de atualizar. Deixe uma faixa dela visível.`];
+  return null;
+}
+const hhmmss = (ms) => new Date(ms).toLocaleTimeString("pt-BR");
+// 03/12/2026 (usuário): uma cor só quando a linha justa e o mercado concordam no lado com EV positivo; fraca até ficar acesa
+// FIRME_S segundos na mesma linha e lado, cheia depois (mesma espera das regras; mais de 16 s sem acender recomeça)
+const CONC = new Map();
+function concorda(chave, L, lado, agora) {
+  if (!lado) { CONC.delete(chave); return null; }
+  const c = CONC.get(chave);
+  if (!c || c.L !== L || c.lado !== lado || agora - c.ult > 16000) { CONC.set(chave, { L, lado, t0: agora, ult: agora }); return agora; }
+  c.ult = agora;
+  return c.t0;
+}
+export const ladoConcorda = (evO, evU, mk) => (evO > 0 && mk?.evO > 0 ? "O" : evU > 0 && mk?.evU > 0 ? "U" : null);
+const contTxt = (seg) => (seg < FIRME_S ? `${Math.floor(seg)}/${FIRME_S} s` : seg < 100 ? `${Math.floor(seg)} s` : `${Math.floor(seg / 60)} min`);
+setInterval(() => {
+  if (document.hidden) return;
+  for (const e of document.querySelectorAll(".cv-cont[data-t0]")) {
+    const seg = (Date.now() - e.dataset.t0) / 1000;
+    e.textContent = contTxt(seg);
+    e.closest("tr")?.classList.toggle("cv-firme", seg >= FIRME_S);
+  }
+}, 1000);
 
 export function limparDadosCasa() { ST.dados = null; }
 
@@ -185,6 +230,14 @@ function justaTxt(r, x, justa, cbm = null) {
   return `<b class="pc-mista" title="${esc(t)}">${num(justa)}</b>`;
 }
 
+// estado da leitura automática do jogo (ao lado do placar)
+function autoTxt(linhas) {
+  const xs = linhas.map((r) => r.x).filter(Boolean);
+  if (!xs.length) return "";
+  const vivo = Math.max(...xs.map((x) => x.vivo));
+  if (Date.now() - vivo > SEM_SINAL_MS) return ` <span style="color:var(--warn)">· sem leitura há ${Math.round((Date.now() - vivo) / 1000)} s</span>`;
+  return xs.every((x) => x.oc) ? ` <span class="muted" title="A janela da casa está escondida (outra aba na frente, minimizada ou coberta): o Chrome pode atrasar a página.">· lendo (janela escondida)</span>` : ` <span class="muted">· lendo ao vivo</span>`;
+}
 function jogoHtml(g, s, linhas, d) {
   const mkJ = d.mv ? linhasDoJogo(d.mv, g) : null; // DK/FanDuel ao vivo (PropLine pelo Worker)
   const comp = s?.header?.competitions?.[0];
@@ -255,14 +308,20 @@ function jogoHtml(g, s, linhas, d) {
         mk = { livros, over, under, evO: r.O && over != null ? over * r.O + push - 1 : null, evU: r.U && under != null ? under * r.U + push - 1 : null };
       }
     }
-    return { r, feito, justa, sn, ch, evO, evU, ks, cb, mk, cbm: cbm?.justa != null && feito === cbm.feito ? cbm : null };
+    const uMs = vivoJ ? Math.max(0, ...(r.k === "pra" ? ["pra"] : r.ks).map((k) => ult?.[String(r.j.aid)]?.[k] || 0)) : 0;
+    // 01/12/2026 (usuário, rodada de 30/11): linha da casa capturada ANTES do último lance dele nesta estatística = linha de
+    // antes do lance (a casa já mexeu ou suspendeu) → sem EV nem regra até capturar de novo; lance há ≤ 30 s idem
+    const ue = uMs ? Math.round((agoraMs - uMs) / 1000) : null, antesLance = !r.x && !!(vivoJ && uMs && r.em && r.em < uMs);
+    const hold = esperaAuto(r, feito, vivoJ, st, uMs, agoraMs);
+    const segura = (ue != null && ue <= 30) || antesLance || !!hold;
+    return { r, feito, justa, sn, ch, evO, evU, ks, cb, mk, uMs, ue, antesLance, hold, segura, cbm: cbm?.justa != null && feito === cbm.feito ? cbm : null };
   });
   // ordem: maior EV (padrão), maior diferença justa − linha ou nome
   const cmp = { ev: (a, b) => evMax(b) - evMax(a) || Math.abs(b.dif) - Math.abs(a.dif), evm: (a, b) => evMerc(b) - evMerc(a) || evMax(b) - evMax(a), dif: (a, b) => Math.abs(b.dif) - Math.abs(a.dif), nome: (a, b) => a.r.j.nome.localeCompare(b.r.j.nome) || a.r.k.localeCompare(b.r.k) }[ORDEM] || ((a, b) => evMax(b) - evMax(a));
   const ok = rows.filter((w) => !w.fora).map((w) => ({ ...w, dif: w.justa - w.r.L })).sort(cmp);
   let temRegra = false;
   const fora = rows.filter((w) => w.fora);
-  const corpo = ok.map(({ r, feito, justa, dif, sn, ch, evO, evU, cb, mk, cbm }) => {
+  const corpo = ok.map(({ r, feito, justa, dif, sn, ch, evO, evU, cb, mk, cbm, uMs, ue, antesLance, hold, segura }) => {
     const { b, ag } = est.get(r.j.aid);
     const dot = ag ? `<span class="dot${ag.quadra ? " on" : ""}" title="${ag.quadra ? "em quadra" : "no banco"}"></span>` : "";
     const naoEntrou = b && !b.min && !ag?.quadra;
@@ -280,11 +339,6 @@ function jogoHtml(g, s, linhas, d) {
     // o Under não se confirmou no teste contra a FD). Lance dele há ≤ 30 s nesta estatística = a casa segura a aposta:
     // sem destaque, ⏳ (como no Painel). Substitui o fundo verde antigo de EV ≥ 5%.
     const ladoO = (evO ?? -9) >= (evU ?? -9);
-    const uMs = vivoJ ? Math.max(0, ...(r.k === "pra" ? ["pra"] : r.ks).map((k) => ult?.[String(r.j.aid)]?.[k] || 0)) : 0;
-    // 01/12/2026 (usuário, rodada de 30/11): linha da casa capturada ANTES do último lance dele nesta estatística = linha de
-    // antes do lance (a casa já mexeu ou suspendeu) → sem EV nem regra até capturar de novo; lance há ≤ 30 s idem
-    const ue = uMs ? Math.round((agoraMs - uMs) / 1000) : null, antesLance = !!(vivoJ && uMs && r.em && r.em < uMs);
-    const segura = (ue != null && ue <= 30) || antesLance;
     const nivel = !vivoJ || segura ? 0 : nivelEV(evm);
     // regras refinadas (30/11): a mesma situação do Painel, com a odd DESTA casa (o teste foi com a da FD)
     const xx = est.get(r.j.aid)?.x;
@@ -296,41 +350,94 @@ function jogoHtml(g, s, linhas, d) {
       ritmo: Number.isFinite(preK) ? ritmoRegra(feito, preK, jog, me) : null, rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t),
       chave: `${r.j.aid}|${r.k}|casa:${r.casa}`, vivo: true }) : null;
     if (rg?.lista.length) temRegra = true;
-    const cls = [nivel ? `cv-ev ev${nivel}${ladoO ? "" : " evu"}` : "", rg?.pega && rg.lista.length ? `rg${rg.forte ? " rg-forte" : ""}` : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
+    // mercado que conta para concordar: ao menos uma casa que já mexeu depois do último lance dele
+    const mkVale = mk?.livros?.some((l) => l.cn && (!vivoJ || !uMs || !l.sm.t || l.sm.t >= uMs)) ? mk : null;
+    const lc = segura ? null : ladoConcorda(evO, evU, mkVale);
+    const t0c = concorda(`${r.j.aid}|${r.k}|${r.casa}`, r.L, lc, agoraMs), segC = t0c ? (agoraMs - t0c) / 1000 : 0;
+    const concTxt = lc ? `<small class="cv-conc-t" title="A linha justa e o mercado (DK/FD) dão EV positivo no mesmo lado há este tempo, na mesma linha. A cor fica cheia depois de ${FIRME_S} s: gatilho que dura menos costuma perder.">${lc === "O" ? "Over" : "Under"}: justa + mercado · <b class="cv-cont" data-t0="${t0c}">${contTxt(segC)}</b></small>` : "";
+    const cls = [lc ? `cv-conc${lc === "U" ? " cv-conc-u" : ""}${segC >= FIRME_S ? " cv-firme" : ""}` : "", hold ? "cv-hold" : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
     const evTxt = `${ladoO ? "Over" : "Under"} ${evm >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * evm))}%`;
     const corEv = ladoO ? "var(--good)" : "var(--bad)";
     const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`
+      : hold ? `<div class="pc-ev espera" title="${esc(hold[1])}">⏸ ${hold[0]}</div>`
       : vivoJ && segura ? `<div class="pc-ev espera" title="${antesLance ? `Esta linha da casa foi capturada às ${hhmm(r.em)}, antes do último lance dele nesta estatística: é a linha de antes do lance (a casa já mexeu ou suspendeu). Sem EV: capture de novo (D).` : `Lance dele há ${ue} s nesta estatística: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`}">⏸ ${antesLance ? "captura antes do lance" : "espere"}</div>` : "";
-    return `<tr${cls ? ` class="${cls}"` : ""}${nivel ? ` style="--evc:${corEv}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${sub}</td>
-      <td class="n">${r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
+    return `<tr data-k="${r.j.aid}|${r.k}|${r.casa}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${sub}</td>
+      <td class="n">${!r.O && !r.U ? `${num(r.L)} <span class="muted">· suspensa</span>` : r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
       <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa, cbm)} <span class="muted">± ${num(ch.dp)}</span>${sinal}<small class="cv-dif" title="linha justa − linha da casa"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b> <span class="muted">vs casa</span></small></td>
-      <td class="n cv-ch">${chanceHtml(ch, evO, evU)}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${suspeito ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
-      <td class="n cv-mk">${mercadoHtml(mk, r)}<div class="cv-cal">${calibHtml(cb)}</div></td></tr>`;
+      <td class="n cv-ch">${segura ? "" : chanceHtml(ch, evO, evU)}${concTxt}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${suspeito && !segura ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
+      <td class="n cv-mk">${mercadoHtml(segura && mk ? { ...mk, over: null } : mk, r)}<div class="cv-cal">${calibHtml(cb)}</div></td></tr>`;
   }).join("");
   const fm = ORDEM === "evm" ? evMerc : evMax;
   const melhor = ok.length ? fm(ok.reduce((a, b) => (fm(b) > fm(a) ? b : a))) : -Infinity;
-  return { melhor, html: `<div class="panel"><p style="margin:0 0 6px">${placarHtml(g, s)}${linhas[0]?.em ? ` <span class="muted">· odds das ${hhmm(Math.min(...linhas.map((r) => r.em || Date.now())))}</span>` : ""}</p>
+  return { melhor, html: `<div class="panel" data-g="${g.id}"><p style="margin:0 0 6px">${placarHtml(g, s)}${autoTxt(linhas)}${linhas[0]?.em && linhas.some((r) => !r.x) ? ` <span class="muted">· odds das ${hhmm(Math.min(...linhas.map((r) => r.em || Date.now())))}</span>` : ""}</p>
     ${idade > VELHA_MIN && st?.type?.state === "in" ? `<p class="banner">Odds capturadas há ${idade} min — o jogo andou desde então. Capture de novo.</p>` : ""}
     ${ok.length ? `<div class="tbl-wrap"><table class="props-tab campeon-tab"><thead><tr><th>Jogador</th><th class="n">Casa<small>linha · Mais / Menos</small></th><th class="n">Linha justa<small>Painel, agora · − casa</small></th><th class="n">Chance · valor<small>lado de maior EV com a odd da casa</small></th><th class="n" title="Linha principal da DraftKings (DK) e da FanDuel (FD) agora, pelo PropLine: linha · chance do Over sem margem. Embaixo, a chance dessas casas levada à linha da SUA casa (com o que ele já fez e a dispersão dele) e o EV da sua odd por essa chance: verde = EV ≥ 5%. Se a sua casa está atrasada em relação à DK/FD, aparece aqui. Embaixo, a calibração: Over real contra a linha justa × esperado pelo modelo, nesta temporada, em pp: do jogador (nesta estatística, jogo todo), do time dele (mesma estatística, linha DK e placar) e da liga na situação de agora (papel, linha DK, quadra/banco, placar, minuto). Verde = a justa costuma ficar baixa (Over); vermelho = alta (Under); apagado = dentro do acaso. Passe o mouse na célula para os números.">Mercado ao vivo · calibração<small>DK / FD · EV pelo mercado · jog/time/liga (pp)</small></th></tr></thead><tbody>${corpo}</tbody></table></div>` : ""}
-    ${temRegra ? `<p class="hint cv-regras">📐 <b>regra +X%</b> = a linha cumpre uma regra refinada que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos; EV ≥ 6% no lado); 🔥 e faixa dourada = ROI acima de 27% ou rebotes Over com a calibração dele concordando (+20% no teste, +26% quando forte); ⚠ cal = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (no teste rendeu ~0). <b>As regras se sobrepõem</b>: a mesma aposta costuma cumprir mais de uma (ex.: "Q3–Q4 + titular em quadra" e "só no Q4") — os ROIs não se somam, vale o da mais forte. Aqui o EV é com a odd desta casa; o teste foi com a da FD. Passe o mouse no selo para ver cada regra.</p>` : ""}
+    ${temRegra ? `<p class="hint cv-regras">📐 <b>regra +X%</b> = a linha cumpre uma regra refinada que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos; EV ≥ 6% no lado); 🔥 = ROI acima de 27% ou rebotes Over com a calibração dele concordando (+20% no teste, +26% quando forte); ⚠ cal = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (no teste rendeu ~0). <b>As regras se sobrepõem</b>: a mesma aposta costuma cumprir mais de uma (ex.: "Q3–Q4 + titular em quadra" e "só no Q4") — os ROIs não se somam, vale o da mais forte. Aqui o EV é com a odd desta casa; o teste foi com a da FD. Passe o mouse no selo para ver cada regra.</p>` : ""}
     ${fora.length ? `<p class="muted">Sem conta: ${fora.map((w) => `${esc(w.r.j.nome)} ${NOME_K[w.r.k]} (${w.fora})`).join(" · ")}</p>` : ""}</div>` };
 }
 
-export async function mostrarCasaVivo(el, dia, espn) {
-  if (!dia || ST.carregando || document.hidden) return;
+// leitura automática (03/12/2026): só a casa mudou → refaz as linhas dos jogos que mudaram com o que já está na memória, SEM
+// consultar ESPN nem PropLine. As linhas não trocam de lugar (a ordem é refeita no redesenho de 10 s). false = precisa do completo
+function redesenharCasa(el, dia) {
+  if (!ST.dados || !el.querySelector("#cv-topo")) return false;
+  const mud = mudancas();
+  if (mud.has("*")) return false;
+  const { linhas } = linhasDaColeta(lerColetas(), dia);
+  // jogos mostrados que perderam ou ganharam linhas também contam
+  const ids = new Set(linhas.filter((r) => mud.has(r.ev)).map((r) => String(r.g.id)));
+  const vivos = new Set(linhas.map((r) => String(r.g.id)));
+  if ([...el.querySelectorAll("[data-g]")].some((p) => !vivos.has(p.dataset.g))) return false;
+  for (const id of ids) {
+    const g = dia.jogos.find((x) => String(x.id) === id), velho = el.querySelector(`[data-g="${id}"]`);
+    if (!velho || !ST.resumos.has(g.id)) return false;
+    const tp = document.createElement("template");
+    tp.innerHTML = jogoHtml(g, ST.resumos.get(g.id), linhas.filter((r) => String(r.g.id) === id), ST.dados).html;
+    const novo = tp.content.firstElementChild, corpoV = velho.querySelector("tbody"), corpoN = novo.querySelector("tbody");
+    if (!corpoV || !corpoN) { velho.replaceWith(novo); continue; }
+    velho.querySelector("p").replaceWith(novo.querySelector("p"));
+    const trs = new Map([...corpoV.querySelectorAll("tr[data-k]")].map((x) => [x.dataset.k, x]));
+    for (const tr of [...corpoN.querySelectorAll("tr[data-k]")]) {
+      const a = trs.get(tr.dataset.k);
+      trs.delete(tr.dataset.k);
+      if (!a) corpoV.appendChild(tr); else if (a.outerHTML !== tr.outerHTML) a.replaceWith(tr);
+    }
+    for (const x of trs.values()) x.remove();
+  }
+  desenhou();
+  const m = el.querySelector("#cv-topo");
+  if (m) m.innerHTML = topoAuto();
+  return true;
+}
+// linha de estado da leitura automática: ligar/desligar, jogos lidos e a medida (mudança na casa → na tela)
+function topoAuto() {
+  const o = casaAutoInstalada();
+  if (!o) return `<span class="muted">Leitura automática (Stake): coletor 2.0 não encontrado — <a href="js/campeon.user.js" target="_blank" rel="noopener">instalar/atualizar</a> e recarregar esta página.</span>`;
+  const m = medida(), ab = abasAuto(), s1 = (v) => num(v, 1);
+  return `<button type="button" class="chip" data-auto aria-pressed="${o.ligada}"${o.ligada ? ` style="background:var(--accent);color:var(--panel);border-color:var(--accent)"` : ""}>Leitura automática Stake: ${o.ligada ? "ligada" : "desligada"}</button>${o.ligada ? ` <span class="muted">${ab.length ? `${ab.length} janela(s)` : "nenhuma janela de jogo da Stake respondeu ainda"}${m ? ` · <span title="Da mudança na página da casa até a linha redesenhada aqui; ${m.n} mudanças. Leitura da página: ${Math.round(m.ms)} ms.">mudança → tela ${s1(m.ult)} s (mediana ${s1(m.med)}, p90 ${s1(m.p90)})</span>` : ""}</span>` : ""}`;
+}
+
+export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
+  if (!dia || document.hidden) return;
+  if (soCasa && redesenharCasa(el, dia)) return; // não espera a ESPN de um desenho completo em andamento
+  if (ST.carregando) return;
   ST.carregando = true;
   try {
     const coletas = lerColetas();
-    const { linhas, sem } = linhasDaColeta(coletas, dia);
+    let { linhas, sem } = linhasDaColeta(coletas, dia);
     const d = await carregarDados();
     d.mv = await mercadoVivo().catch(() => null);
     const jogos = dia.jogos.filter((g) => linhas.some((r) => r.g.id === g.id));
     await Promise.all(jogos.map(async (g) => {
       if (ST.resumos.get(g.id)?.header?.competitions?.[0]?.status?.type?.completed) return;
+      // antes do jogo a ESPN não muda: uma vez a cada 30 s basta (vários jogos abertos)
+      if (ST.resumos.get(g.id)?.header?.competitions?.[0]?.status?.type?.state === "pre" && Date.now() - (ST.buscado.get(g.id) || 0) < 30e3) return;
+      ST.buscado.set(g.id, Date.now());
       try { ST.resumos.set(g.id, await espn(`/summary?event=${g.id}`)); } catch { /* fica com o anterior */ }
     }));
+    mudancas(); // o desenho completo já leva tudo, inclusive o que a casa mudou enquanto a ESPN respondia
+    ({ linhas, sem } = linhasDaColeta(coletas, dia));
     const casas = Object.entries(coletas).filter(([, co]) => co?.eventos?.length);
     const resumo = casas.map(([c, co]) => `<b>${esc(CASAS[c] || c)}</b>: captura das ${hhmm(co.em)} · ${co.eventos.length} jogo(s) · ${linhas.filter((r) => r.casa === c).length} linhas casadas com o Painel`).join(" · ");
     const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -338,11 +445,14 @@ export async function mostrarCasaVivo(el, dia, espn) {
     el.innerHTML = `<section class="panel"><h2>Casa × Painel</h2>
       <p class="muted">Linha da casa (capturada pelo coletor) × <b>linha justa do Painel agora</b> (o que ele já fez + ritmo × minutos que faltam — o mesmo número da aba Painel). <b>Justa − linha</b>: ▲ azul = justa acima da linha da casa, ▼ laranja = abaixo. Ordem padrão: maior EV no topo (os jogos também, pelo melhor EV). <b>± desvio</b> e <b>chance</b>: ao vivo, o que falta é tratado como contagem com a dispersão própria do jogador (concentrado × tudo-ou-nada, medida nos jogos de 2024-27) — com a mesma projeção, quem é concentrado acerta mais linhas baixas. <b>Antes do jogo</b> a chance vem da odd sem margem da DraftKings (marca "DK"): no teste de 11/11 a nossa dispersão com a linha como média perdeu da DK antes do jogo. EV = chance × odd − 1. Na casa: capture (D) e clique em <b>"Abrir a comparação"</b> (coletor 1.19).</p>
       <p class="muted"><b>Selo dos minutos</b> ao lado do nome (passe o mouse para ver o motivo): <span class="selo-min" style="color:var(--good);border-color:var(--good)">min ✓</span> confiável, <span class="selo-min" style="color:var(--warn);border-color:var(--warn)">min ~</span> atenção, <span class="selo-min n2" style="color:var(--bad);border-color:var(--bad)">min ?</span> incerto (em casos assim ~1 em 5 joga 70% ou menos do previsto): a linha justa depende dos minutos — confira a rotação antes. Linha com minutos incertos não ganha o fundo verde. <b>EV de 30%+</b> também não: ao vivo, contra a linha da casa, quase sempre é informação que falta ao modelo (nas apostas de 10–11/11, com EV a favor o Painel dava 70% de chance em média e acertou 37%) — o Painel não está calibrado contra linhas ao vivo; use para confirmar a sua leitura.</p>
-      ${casas.length ? `<p class="muted">${resumo} · atualizado às ${hora} · análise das ${horaAnalise(dia)} (a mesma do Painel se o horário bater) · ${mvTxt} ·<a href="#" id="cv-limpar">limpar as coletas</a></p>` : `<div class="vazio"><b>Nenhuma captura ainda.</b><span>Capture na casa com o coletor e abra no Painel.</span></div>`}
+      <p id="cv-topo">${topoAuto()}</p>
+      ${casas.length || jogos.length ? `<p class="muted">${resumo}${resumo ? " · " : ""}atualizado às ${hora} · análise das ${horaAnalise(dia)} (a mesma do Painel se o horário bater) · ${mvTxt} ·<a href="#" id="cv-limpar">limpar as coletas</a></p>` : `<div class="vazio"><b>Nenhuma captura ainda.</b><span>Capture na casa com o coletor e abra no Painel.</span></div>`}
       ${jogos.length ? `<div class="chips" role="group" aria-label="Ordem">Ordenar por: ${[["ev", "maior EV"], ["evm", "maior EV pelo mercado"], ["dif", "maior diferença"], ["nome", "jogador"]].map(([k, t]) => `<button type="button" class="chip" data-ordem="${k}" aria-pressed="${ORDEM === k}" style="${ORDEM === k ? "background:var(--accent);color:var(--panel);border-color:var(--accent)" : ""}">${t}</button>`).join(" ")} <span class="muted">· verde = EV ≥ 5%</span></div>` : ""}
       ${jogos.map((g) => jogoHtml(g, ST.resumos.get(g.id), linhas.filter((r) => r.g.id === g.id), d)).sort((a, b) => (ORDEM === "ev" || ORDEM === "evm" ? b.melhor - a.melhor : 0)).map((x) => x.html).join("")}
       ${sem.length ? `<details><summary class="muted">${sem.length} mercados sem par (jogador fora da análise do dia, estatística sem projeção ou mercado parcial)</summary><p class="muted">${sem.slice(0, 150).map(esc).join(" · ")}</p></details>` : ""}
     </section>`;
+    desenhou();
+    el.onclick = (e) => { if (e.target.closest?.("[data-auto]")) ligarCasaAuto(!casaAutoInstalada()?.ligada); };
     for (const b of el.querySelectorAll("[data-ordem]")) b.onclick = () => {
       ORDEM = b.dataset.ordem;
       try { localStorage.setItem("traderpoly.casa.ordem", ORDEM); } catch { /* sem armazenamento */ }

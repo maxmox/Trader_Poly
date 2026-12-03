@@ -4,6 +4,7 @@
 import { $, esc } from "./formato.js";
 import { mostrarPainel, recarregarTabelas } from "./painel.js";
 import { mostrarCasaVivo, limparDadosCasa } from "./casavivo.js";
+import { iniciarCasaAuto } from "./casaauto.js";
 import { mostrarSimulador } from "./simulador.js";
 import { mostrarCelular } from "./celular.js";
 import { ouvirCampeon } from "./campeon.js";
@@ -102,6 +103,7 @@ function trocarAba(nova) {
   // aba Casa × Painel: captura chegando pelo endereço (#campeon=…, coletor "Abrir a comparação") ou gravada pela página
   // de props em outra janela (evento storage) → mostra na hora
   ouvirCampeon(() => trocarAba("casa"));
+  iniciarCasaAuto(() => { if (aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn, true); }, () => aba === "casa" && !document.hidden);
   addEventListener("storage", (e) => { if (e.key === "casas-coleta" && aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn); });
   // 28/11/2026: no celular abre direto na aba Celular (o Painel de tabela larga não cabe); se ele trocar de aba, a escolha
   // fica guardada para a próxima vez
