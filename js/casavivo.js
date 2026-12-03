@@ -8,7 +8,7 @@ import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { NOMES, mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
-import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
+import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, AUTO, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
 import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
@@ -91,13 +91,16 @@ function esperaAuto(r, feito, vivoJ, st, uMs, agora) {
   if (!vivoJ) return null;
   if (x.at != null && x.at > feito) return ["Painel atrasado", `A casa já conta ${x.at} e a ESPN ainda ${feito}: a linha justa não viu o último lance. Sem EV até a ESPN chegar.`];
   if (x.at != null && x.at < feito) return ["casa atrasada", `A casa ainda conta ${x.at} e a ESPN já ${feito}: linha de antes do lance, a casa deve mexer ou suspender.`];
-  // a hora que vale é a da última MUDANÇA da linha (a da leitura é sempre agora); com o "Atual" já igual, folga de 8 s, porque
+  // Shuffle e Overtime não mostram o "Atual": linha que acabou de pular pode ser lance que a ESPN ainda não tem
+  if (x.at == null && x.pulo && agora - x.pulo < PULO_MS) return ["linha pulou", `A casa trocou a linha há ${Math.round((agora - x.pulo) / 1000)} s: pode ser lance dele que a ESPN ainda não mostrou. Sem EV por ${PULO_MS / 1000} s.`];
+  // a hora que vale é a da última MUDANÇA da linha (a da leitura é sempre agora); com o "Atual" já igual, folga de 8 s (sem ele, 4 s), porque
   // a casa pode mexer antes da hora oficial do lance
-  if (uMs && x.mudou < uMs - (x.at != null ? 8000 : 0)) return ["antes do lance", `Esta linha não muda desde ${hhmmss(x.mudou)}, antes do último lance dele nesta estatística (${hhmmss(uMs)}).`];
+  if (uMs && x.mudou < uMs - (x.at != null ? 8000 : 4000)) return ["antes do lance", `Esta linha não muda desde ${hhmmss(x.mudou)}, antes do último lance dele nesta estatística (${hhmmss(uMs)}).`];
   const parado = /HALFTIME|END_PERIOD|END_OF/i.test(st?.type?.name || "");
   if (x.oc && !parado && agora - x.um > 60e3) return ["aba parada", `A janela da casa está escondida e a página não muda há ${Math.round((agora - x.um) / 1000)} s: pode ter parado de atualizar. Deixe uma faixa dela visível.`];
   return null;
 }
+const PULO_MS = 25e3;
 const hhmmss = (ms) => new Date(ms).toLocaleTimeString("pt-BR");
 // 03/12/2026 (usuário): uma cor só quando a linha justa e o mercado concordam no lado com EV positivo; fraca até ficar acesa
 // FIRME_S segundos na mesma linha e lado, cheia depois (mesma espera das regras; mais de 16 s sem acender recomeça)
@@ -370,9 +373,10 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
 // linha de estado da leitura automática: ligar/desligar, jogos lidos e a medida (mudança na casa → na tela)
 function topoAuto() {
   const o = casaAutoInstalada();
-  if (!o) return `<span class="muted">Leitura automática (Stake): coletor 2.1 não encontrado — <a href="js/campeon.user.js" target="_blank" rel="noopener">instalar/atualizar</a> e recarregar esta página.</span>`;
+  if (!o) return `<span class="muted">Leitura automática: coletor 2.2 não encontrado — <a href="js/campeon.user.js" target="_blank" rel="noopener">instalar/atualizar</a> e recarregar esta página.</span>`;
   const m = medida(), ab = abasAuto(), s1 = (v) => num(v, 1);
-  return `<button type="button" class="chip" data-auto aria-pressed="${o.ligada}"${o.ligada ? ` style="background:var(--accent);color:var(--panel);border-color:var(--accent)"` : ""}>Leitura automática Stake: ${o.ligada ? "ligada" : "desligada"}</button>${parseFloat(o.versao) < 2.1 ? ` <span style="color:var(--warn)">coletor ${esc(o.versao)}: <a href="js/campeon.user.js" target="_blank" rel="noopener">atualize para o 2.1</a> (para pausar jogos de verdade)</span>` : ""}${o.ligada ? ` <span class="muted">${ab.length ? `${ab.length} janela(s)` : "nenhuma janela de jogo da Stake respondeu ainda"}${m ? ` · <span title="Da mudança na página da casa até a linha redesenhada aqui; ${m.n} mudanças. Leitura da página: ${Math.round(m.ms)} ms.">mudança → tela ${s1(m.ult)} s (mediana ${s1(m.med)}, p90 ${s1(m.p90)})</span>` : ""}</span>` : ""}`;
+  const velho = parseFloat(o.versao) < 2.2, botao = (c) => `<button type="button" class="chip" data-auto="${c}" aria-pressed="${o.ligadas[c]}"${o.ligadas[c] ? ` style="background:var(--accent);color:var(--panel);border-color:var(--accent)"` : ""}>${CASAS[c]}: ${o.ligadas[c] ? "ligada" : "desligada"}</button>`;
+  return `Leitura automática ${(velho ? ["stake"] : AUTO).map(botao).join(" ")}${velho ? ` <span style="color:var(--warn)">coletor ${esc(o.versao)}: <a href="js/campeon.user.js" target="_blank" rel="noopener">atualize para o 2.2</a> (Shuffle e Overtime)</span>` : ""}${o.ligada ? ` <span class="muted">${ab.length ? `${ab.length} janela(s)` : "nenhuma janela de jogo respondeu ainda"}${m ? ` · <span title="Da mudança na página da casa até a linha redesenhada aqui; ${m.n} mudanças. Leitura da página: ${Math.round(m.ms)} ms.">mudança → tela ${s1(m.ult)} s (mediana ${s1(m.med)}, p90 ${s1(m.p90)})</span>` : ""}</span>` : ""}`;
 }
 
 const CABECA = `<thead><tr><th>Jogador</th><th class="n">Casa<small>linha · Mais / Menos</small></th><th class="n">Linha justa<small>Painel, agora · − casa</small></th><th class="n">Chance · valor<small>lado de maior EV com a odd da casa</small></th><th class="n" title="Linha principal da DraftKings (DK) e da FanDuel (FD) agora, pelo PropLine: linha · chance do Over sem margem. Embaixo, a chance dessas casas levada à linha da SUA casa (com o que ele já fez e a dispersão dele) e o EV da sua odd por essa chance: verde = EV ≥ 5%. Se a sua casa está atrasada em relação à DK/FD, aparece aqui. Embaixo, a calibração: Over real contra a linha justa × esperado pelo modelo, nesta temporada, em pp: do jogador (nesta estatística, jogo todo), do time dele (mesma estatística, linha DK e placar) e da liga na situação de agora (papel, linha DK, quadra/banco, placar, minuto). Verde = a justa costuma ficar baixa (Over); vermelho = alta (Under); apagado = dentro do acaso. Passe o mouse na célula para os números.">Mercado ao vivo · calibração<small>DK / FD · EV pelo mercado · jog/time/liga (pp)</small></th></tr></thead>`;
@@ -385,19 +389,21 @@ function jogoDoNome(nome, dia) {
   const n = ` ${String(nome).toLowerCase()} `;
   return dia.jogos.find((g) => [g.casa, g.fora].every((t) => NOMES[t] && n.includes(` ${NOMES[t].match(APELIDO)[0].toLowerCase()} `))) || null;
 }
+const JOGO_DE = new Map(); // nome na casa → jogo já achado pelos jogadores (para o botão da janela pausada)
 // um botão por jogo: placar e estado; clicar pausa ou volta a ler aquela janela da casa; "só este" deixa só ela
 function jogosTxt(dia, linhas) {
   const o = casaAutoInstalada(), agora = Date.now(), nomes = new Map();
   for (const t of abasAuto()) { const a = nomes.get(t.nome); if (!a || t.vivo > a.vivo) nomes.set(t.nome, t); }
-  const usados = new Set();
+  const casas = new Set([...nomes.values()].map((t) => t.casa));
   const autos = o?.ligada ? [...nomes.values()].map((t) => {
-    const g = linhas.find((r) => r.ev === t.nome)?.g || jogoDoNome(t.nome, dia);
+    const lido = linhas.find((r) => r.ev === t.nome)?.g;
+    if (lido) JOGO_DE.set(t.nome, lido.id);
+    const g = lido || dia.jogos.find((x) => x.id === JOGO_DE.get(t.nome)) || jogoDoNome(t.nome, dia);
     const pz = pausado(t.nome), mudo = agora - t.vivo > SEM_SINAL_MS;
-    if (g && !pz) usados.add(g.id);
     const est = pz ? "pausado" : mudo ? `sem leitura há ${Math.round((agora - t.vivo) / 1000)} s` : t.oc ? "lendo (escondida)" : "lendo";
-    return `<span class="cv-jg${pz ? " off" : mudo ? " mudo" : ""}"><button type="button" data-pausa="${esc(t.nome)}" aria-pressed="${!pz}" title="${pz ? "Voltar a ler esta janela da casa" : "Parar de ler esta janela da casa"}">${pz ? "○" : "●"} ${g ? (pz ? `<b>${esc(g.fora)} @ ${esc(g.casa)}</b>` : placarHtml(g, ST.resumos.get(g.id))) : esc(t.nome.replace(/ · \d+$/, ""))} <span class="muted">· ${est}</span></button>${nomes.size > 1 ? `<button type="button" class="cv-so" data-so="${esc(t.nome)}" title="Ler só esta janela (as outras ficam pausadas)">só este</button>` : ""}</span>`;
+    return `<span class="cv-jg${pz ? " off" : mudo ? " mudo" : ""}"><button type="button" data-pausa="${esc(t.nome)}" aria-pressed="${!pz}" title="${pz ? "Voltar a ler esta janela da casa" : "Parar de ler esta janela da casa"}">${pz ? "○" : "●"} ${g ? (pz ? `<b>${esc(g.fora)} @ ${esc(g.casa)}</b>` : placarHtml(g, ST.resumos.get(g.id))) : esc(t.nome.replace(/ · (\d+|Shuffle|Overtime)$/, ""))} <span class="muted">· ${casas.size > 1 ? `${CASAS[t.casa]} · ` : ""}${est}</span></button>${nomes.size > 1 ? `<button type="button" class="cv-so" data-so="${esc(t.nome)}" title="Ler só esta janela (as outras ficam pausadas)">só este</button>` : ""}</span>`;
   }) : [];
-  // capturas manuais (Shuffle, Overtime ou Stake sem a automática)
+  // capturas manuais (casa sem a automática)
   const man = dia.jogos.map((g) => [g, linhas.filter((r) => r.g.id === g.id && !r.x)]).filter(([, l]) => l.length).map(([g, l]) => {
     const em = Math.min(...l.map((r) => r.em || agora)), min = Math.round((agora - em) / 60e3);
     const velha = min > VELHA_MIN && ST.resumos.get(g.id)?.header?.competitions?.[0]?.status?.type?.state === "in";
@@ -496,7 +502,7 @@ export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
       el.onclick = (e) => {
         const b = e.target.closest?.("button, a");
         if (!b) return;
-        if (b.dataset.auto != null) ligarCasaAuto(!casaAutoInstalada()?.ligada);
+        if (b.dataset.auto) ligarCasaAuto(b.dataset.auto, !casaAutoInstalada()?.ligadas[b.dataset.auto]);
         else if (b.dataset.pausa) alternarPausa(b.dataset.pausa);
         else if (b.dataset.so) lerSo(b.dataset.so);
         else if (b.dataset.todos != null) lerTodos();
@@ -511,7 +517,7 @@ export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
         }
       };
     }
-    el.querySelector("#cv-info").innerHTML = casas.length || jogos.length || abasAuto().length ? `<p class="muted">${resumo}${resumo ? " · " : ""}atualizado às ${hora} · análise das ${horaAnalise(dia)} (a mesma do Painel se o horário bater) · ${mvTxt}${casas.length ? ` · <a href="#" id="cv-limpar">limpar as capturas manuais</a>` : ""}</p>` : `<div class="vazio"><b>Nenhuma leitura ainda.</b><span>Ligue a leitura automática (Stake) ou capture na casa com o coletor (D).</span></div>`;
+    el.querySelector("#cv-info").innerHTML = casas.length || jogos.length || abasAuto().length ? `<p class="muted">${resumo}${resumo ? " · " : ""}atualizado às ${hora} · análise das ${horaAnalise(dia)} (a mesma do Painel se o horário bater) · ${mvTxt}${casas.length ? ` · <a href="#" id="cv-limpar">limpar as capturas manuais</a>` : ""}</p>` : `<div class="vazio"><b>Nenhuma leitura ainda.</b><span>Ligue a leitura automática da casa ou capture na casa com o coletor (D).</span></div>`;
     const ds = el.querySelector("#cv-sem");
     ds.hidden = !sem.length;
     ds.querySelector("summary").textContent = `${sem.length} mercados sem par (jogador fora da análise do dia, estatística sem projeção ou mercado parcial)`;

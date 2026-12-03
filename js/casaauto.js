@@ -1,8 +1,8 @@
-// Leitura automática da Casa × Painel (03/12/2026, pedido do usuário): recebe do coletor (js/campeon.user.js v2.0, pela ponte
+// Leitura automática da Casa × Painel (03/12/2026, pedido do usuário): recebe do coletor (js/campeon.user.js, pela ponte
 // do Tampermonkey nesta página) as linhas que mudaram na tela da casa. Nada passa por servidor e nada é guardado: fechou a
 // aba da casa ou parou de responder, a linha perde o EV. Só guarda e entrega os dados; as contas continuam em casavivo.js.
 const PING_MS = 5e3, ESQUECE_MS = 120e3;
-export const SEM_SINAL_MS = 12e3;
+export const SEM_SINAL_MS = 12e3, AUTO = ["stake", "shuffle", "overtime"];
 const ST = { ola: null, abas: new Map(), mudou: new Set(), lat: [], pend: [], quer: new Set(), aoMudar: null, timer: null, ult: 0 };
 
 const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -28,13 +28,14 @@ export const lerTodos = () => gravarPausa({ modo: "menos", l: [] });
 // [chave, estatística, jogador, L, O, U, atual, mudou, primeira leitura] → registro (só números e texto curto)
 function registro(x) {
   if (!Array.isArray(x) || n(x[3]) == null) return null;
-  return { est: txt(x[1]), jog: txt(x[2]), L: x[3], O: odd(x[4]), U: odd(x[5]), at: n(x[6]), mudou: n(x[7]) || Date.now(), pri: !!x[8] };
+  return { est: txt(x[1]), jog: txt(x[2]), L: x[3], O: odd(x[4]), U: odd(x[5]), at: n(x[6]), mudou: n(x[7]) || Date.now(), pri: !!x[8], pulo: 0 };
 }
 function receber(m) {
-  if (!m || typeof m.a !== "string" || m.casa !== "stake") return;
+  if (!m || typeof m.a !== "string" || !AUTO.includes(m.casa) || !ST.ola?.ligadas[m.casa]) return;
   const agora = Date.now();
   if (m.tipo === "fim") { const t = ST.abas.get(m.a); if (t) { ST.mudou.add(t.nome); ST.abas.delete(m.a); avisar(); } return; }
   let t = ST.abas.get(m.a);
+  const antes = t?.nome === m.nome ? t.linhas : null;
   const buraco = !t || t.nome !== m.nome || (m.s !== t.s + 1 && m.tipo !== "cheio");
   if (m.tipo === "cheio") { if (t && t.nome !== m.nome) ST.mudou.add(t.nome); t = { a: m.a, linhas: new Map() }; ST.abas.set(m.a, t); }
   else if (buraco) { // perdeu uma mensagem: pede tudo de novo antes de usar
@@ -47,7 +48,12 @@ function receber(m) {
   if (t.vivo && agora - t.vivo > SEM_SINAL_MS) ST.mudou.add(m.nome);
   Object.assign(t, { s: m.s, casa: m.casa, nome: txt(m.nome), oc: !!m.oc, um: n(m.um) || agora, vivo: agora, pausada: !!m.pausada, ms: n(m.ms) ?? t.ms });
   if (m.tipo === "vivo") { if (n(m.n) != null && m.n !== t.linhas.size) { ST.quer.add(m.a); pingar(); } avisar(); return; }
-  for (const x of m.linhas || []) { const r = registro(x); if (r) t.linhas.set(txt(x[0]), r); }
+  for (const x of m.linhas || []) { const r = registro(x); if (!r) continue;
+    const k = txt(x[0]), a = antes?.get(k);
+    // quando a casa trocou a linha, ou reabriu a suspensa/sumida (sem o "Atual", é o único aviso de lance que a ESPN ainda não tem)
+    r.pulo = a ? (a.L !== r.L || (!a.O && !a.U && (r.O || r.U)) ? agora : a.pulo) : r.pri ? 0 : r.mudou;
+    t.linhas.set(k, r);
+  }
   for (const k of m.fora || []) t.linhas.delete(txt(k));
   ST.mudou.add(t.nome);
   if (m.tipo === "dif" && n(m.tm)) ST.pend.push(m.tm); // medida: mudança na tela da casa → desenhado aqui
@@ -69,11 +75,13 @@ export function iniciarCasaAuto(aoMudar, ativo) {
   addEventListener("message", (e) => {
     if (e.origin !== location.origin || e.data?.tp !== "casa-auto") return;
     if (e.data.tipo === "ola") {
-      const antes = ST.ola?.ligada;
-      ST.ola = { versao: txt(e.data.versao), ligada: !!e.data.ligada };
-      if (ST.ola.ligada && !antes) { ST.quer.add("todos"); if (ativo()) pingar(); }
-      if (!ST.ola.ligada) ST.abas.clear();
-      if (antes !== ST.ola.ligada) { ST.mudou.add("*"); avisar(); }
+      const antes = JSON.stringify(ST.ola?.ligadas), tinha = ST.ola?.ligadas || {};
+      // coletor até 2.1: só a Stake
+      const l = e.data.ligadas || { stake: !!e.data.ligada }, ligadas = Object.fromEntries(AUTO.map((c) => [c, !!l[c]]));
+      ST.ola = { versao: txt(e.data.versao), ligadas, ligada: AUTO.some((c) => ligadas[c]) };
+      for (const t of [...ST.abas.values()]) if (!ligadas[t.casa]) ST.abas.delete(t.a);
+      if (AUTO.some((c) => ligadas[c] && !tinha[c])) { ST.quer.add("todos"); if (ativo()) pingar(); }
+      if (antes !== JSON.stringify(ligadas)) { ST.mudou.add("*"); avisar(); }
     } else if (e.data.tipo === "msg") { try { receber(JSON.parse(e.data.msg)); } catch { /* mensagem estranha */ } }
   });
   addEventListener("storage", (e) => { if (e.key === CH_PAUSA) { for (const t of ST.abas.values()) ST.mudou.add(t.nome); avisar(); } });
@@ -95,7 +103,7 @@ export function iniciarCasaAuto(aoMudar, ativo) {
   setInterval(passo, PING_MS);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) passo(); });
 }
-export const ligarCasaAuto = (v) => window.postMessage({ tp: "casa-auto-liga", v: !!v }, location.origin);
+export const ligarCasaAuto = (casa, v) => window.postMessage({ tp: "casa-auto-liga", casa, v: !!v }, location.origin);
 export const casaAutoInstalada = () => ST.ola;
 // nomes dos jogos que mudaram desde a última vez
 export function mudancas() { const m = new Set(ST.mudou); ST.mudou.clear(); return m; }
@@ -117,7 +125,8 @@ export function coletasAuto() {
   const jogos = new Map();
   for (const t of ST.abas.values()) {
     if (pausado(t.nome)) continue;
-    const ch = `${t.casa}|${t.nome}`, j = jogos.get(ch) || jogos.set(ch, { t, l: new Map() }).get(ch);
+    // Overtime: o nome vem da página e pode falhar; cada janela é um jogo (a conta acha o jogo pelos jogadores)
+    const ch = `${t.casa}|${t.nome}${t.casa === "overtime" ? `|${t.a}` : ""}`, j = jogos.get(ch) || jogos.set(ch, { t, l: new Map() }).get(ch);
     for (const [k, v] of t.linhas) {
       const x = { ...v, vivo: t.vivo, oc: t.oc, um: t.um }, a = j.l.get(k);
       const morta = (y) => Date.now() - y.vivo > SEM_SINAL_MS;

@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Trader Poly — coletor de casas (Stake, Shuffle, Overtime)
 // @namespace    https://maxmox.github.io/Trader_Poly
-// @version      2.1
+// @version      2.2
 // @downloadURL  https://maxmox.github.io/Trader_Poly/js/campeon.user.js
 // @updateURL    https://maxmox.github.io/Trader_Poly/js/campeon.user.js
-// @description  Lê as props que JÁ ESTÃO NA TELA da Stake, Shuffle e Overtime e leva para a aba Casa × Painel. Na Stake, leitura automática (liga/desliga na aba).
+// @description  Lê as props que JÁ ESTÃO NA TELA da Stake, Shuffle e Overtime e leva para a aba Casa × Painel. Leitura automática por casa (liga/desliga na aba).
 // @match        *://*.stake.com/*
 // @match        *://*.stake.bet.br/*
 // @match        *://*.stake.ac/*
@@ -32,25 +32,28 @@
 // LÊ A TELA: não clica, não navega, não aposta, não chama a API da casa e não altera funções da página.
 // - Manual (as três): tecla D / "Capturar esta tela" → "Abrir a comparação". As capturas se somam, mas a linha lida agora
 //   SUBSTITUI a anterior do mesmo jogador (antes a 4,5 velha ficava junto da 5,5 nova) e cada linha guarda a sua hora.
-// - Automática (só Stake, desligada por padrão): lê quando a página muda e manda SÓ o que mudou, pelo armazenamento do
+// - Automática (v2.2: as três, cada uma com o seu liga/desliga, desligadas por padrão): lê quando a página muda e manda SÓ o que mudou, pelo armazenamento do
 //   Tampermonkey (fica neste PC, nenhum servidor), para a aba Casa × Painel aberta. Só lê enquanto a aba estiver ouvindo
 //   (ping a cada 5 s). Ligada, não há caixa na página da casa. v2.1: a aba pode pausar um jogo (a janela dele não é lida).
 (() => {
-  const SITE = "https://maxmox.github.io/Trader_Poly", VERSAO = "2.1";
+  const SITE = "https://maxmox.github.io/Trader_Poly", VERSAO = "2.2", CASAS_AUTO = ["stake", "shuffle", "overtime"];
   const gm = typeof GM_setValue === "function" && typeof GM_getValue === "function" && typeof GM_addValueChangeListener === "function";
 
   // ---------- na aba Casa × Painel: ponte entre o armazenamento do Tampermonkey e a página ----------
   if (location.hostname === "maxmox.github.io") {
     if (!gm) return;
     const manda = (o) => window.postMessage({ tp: "casa-auto", ...o }, location.origin);
-    const ola = () => manda({ tipo: "ola", versao: VERSAO, ligada: !!GM_getValue("auto_stake", false) });
+    const ola = () => {
+      const ligadas = Object.fromEntries(CASAS_AUTO.map((c) => [c, !!GM_getValue(`auto_${c}`, false)]));
+      manda({ tipo: "ola", versao: VERSAO, ligadas, ligada: Object.values(ligadas).some(Boolean) });
+    };
     GM_addValueChangeListener("tp_msg", (_n, _velho, novo, remoto) => { if (remoto && novo) manda({ tipo: "msg", msg: String(novo) }); });
-    GM_addValueChangeListener("auto_stake", ola);
+    for (const c of CASAS_AUTO) GM_addValueChangeListener(`auto_${c}`, ola);
     addEventListener("message", (e) => {
       if (e.origin !== location.origin || typeof e.data?.tp !== "string") return;
       if (e.data.tp === "casa-auto-oi") ola();
       if (e.data.tp === "casa-auto-ping") GM_setValue("tp_ping", JSON.stringify({ t: Date.now(), r: Math.random(), quer: Array.isArray(e.data.quer) ? e.data.quer.slice(0, 40) : "nada", pausa: e.data.pausa || null }));
-      if (e.data.tp === "casa-auto-liga") { GM_setValue("auto_stake", !!e.data.v); ola(); }
+      if (e.data.tp === "casa-auto-liga") { const c = e.data.casa || "stake"; if (CASAS_AUTO.includes(c)) { GM_setValue(`auto_${c}`, !!e.data.v); ola(); } }
     });
     ola();
     return;
@@ -76,29 +79,40 @@
   const fora = (el) => el.closest?.("#trader-poly-caixa");
 
 
+  // v2.2: título "forte" = seguido do cabeçalho "Mais de | Menos de" do quadro; havendo um, só eles contam (as apostas recentes que a
+  // página mostra também têm "Pontos + Ressaltos"); suspensa dos dois lados sai com O e U nulos
   // Overtime v1.23: sequência de textos. Título = texto curto com o nome da estatística (PONTOS, RESSALTOS, ASSISTÊNCIAS,
   // TRIPLOS, combinações; vale o último antes das linhas); jogador + L + Mais + L + Menos; lado suspenso ("-") = linha fora
   const STAT_OT = /pontos|points|ressaltos|rebotes|rebounds|assist|triplos|threes|3 pontos|roubos|steals|bloqueios|blocks|desarmes/i;
+  let ultOT = null; // textos da última leitura e onde começam as linhas (nome do jogo)
   function capturarOvertime() {
     const S = folhas(document.body || document.documentElement);
     const L1 = (x) => /^\d{1,3}[.,]\d$/.test(x || ""), P2 = (x) => /^\d{1,3}[.,]\d{2,3}$/.test(x || "");
     const tituloOT = (x) => x.length <= 60 && STAT_OT.test(x) && !/\d[.,]\d/.test(x) && !/^(mais|menos)\b/i.test(x);
     const nomeOT = (x) => NOME.test(x) && x.length <= 40 && !/^(mais|menos|over|under)\b/i.test(x) && !STAT_OT.test(x) && !/\s-\s/.test(x);
+    const forte = (i) => /^(mais|menos)( de)?$|^(over|under)$/i.test(S[i + 1] || ""), soForte = S.some((x, i) => tituloOT(x) && forte(i));
     const pares = [];
-    let tit = "";
+    let tit = "", i0 = -1;
     for (let i = 0; i < S.length; i++) {
       const x = S[i];
-      if (tituloOT(x)) { tit = x; continue; }
+      if (tituloOT(x)) { if (!soForte || forte(i)) tit = x; continue; }
       if (!tit || !nomeOT(x)) continue;
       const [a, b, c, d] = S.slice(i + 1, i + 5);
       // v1.26 (Diagnóstico de 14/11): lado suspenso "-" (Matković 4,5 só Mais 1,46) não derruba a linha: guarda o lado aberto
       const ok = (z) => P2(z) || z === "-";
-      if (L1(a) && a === c && ok(b) && ok(d) && (P2(b) || P2(d))) { pares.push([tit, x, num(a), P2(b) ? num(b) : null, P2(d) ? num(d) : null]); i += 4; }
+      if (L1(a) && a === c && ok(b) && ok(d)) { if (i0 < 0) i0 = i; pares.push([tit, x, num(a), P2(b) ? num(b) : null, P2(d) ? num(d) : null]); i += 4; }
     }
+    ultOT = { S, i0 };
     return pares;
   }
-  // nome do jogo na Overtime: "Time A - Time B" (título do jogo aberto)
-  const jogoOvertime = () => folhas(document.body || document.documentElement).find((x) => /^[A-Z][\w .'&]+ - [A-Z][\w .'&]+$/.test(x) && x.split(" ").length >= 4 && x.length <= 70) || "";
+  // nome do jogo na Overtime: o "Time A - Time B" da NBA mais perto ANTES da primeira linha (a página também mostra apostas
+  // recentes, de outros jogos e esportes); sem nenhum da NBA, o mais perto antes dela. Vale para a última leitura
+  const NBA = /(hawks|celtics|nets|hornets|bulls|cavaliers|mavericks|nuggets|pistons|warriors|rockets|pacers|clippers|lakers|grizzlies|heat|bucks|timberwolves|pelicans|knicks|thunder|magic|76ers|suns|blazers|kings|spurs|raptors|jazz|wizards)$/i;
+  const jogoOvertime = () => {
+    if (!ultOT) capturarOvertime();
+    const c = (ultOT.i0 < 0 ? ultOT.S : ultOT.S.slice(0, ultOT.i0)).filter((x) => /^[A-Z][\w .'&]+ - [A-Z][\w .'&]+$/.test(x) && x.split(" ").length >= 4 && x.length <= 70);
+    return c.filter((x) => x.split(" - ").every((t) => NBA.test(t.trim()))).pop() || c.pop() || "";
+  };
 
   // Shuffle v1.27 (18/11/2026, pelo print do usuário; shuffle.com/pt/sports/basketball/15-usa/132-nba/<id>-<a>-vs-<b>?tab=PLAYER_MARKETS):
   // um quadro por jogador × estatística, com o jogador no TÍTULO ("Bane, Desmond Total Ressaltos (Incluindo Prolongamento)",
@@ -116,24 +130,26 @@
       if (m) return { jog: virar(m[2]), est: `Total ${m[1]}` };
       return null;
     };
-    const L = String.raw`(\d{1,3}(?:[.,]\d)?)`, P = String.raw`(\d{1,3}[.,]\d{2,3})`;
-    const OU = new RegExp(String.raw`^(?:over|mais|acima de)\s*${L}\s+${P}\s+(?:under|menos|abaixo de)\s*${L}\s+${P}(\s|$)`, "i");
-    const UO = new RegExp(String.raw`^(?:under|menos|abaixo de)\s*${L}\s+${P}\s+(?:over|mais|acima de)\s*${L}\s+${P}(\s|$)`, "i");
+    // v2.2: lado sem odd (botão travado) ou "Suspenso"/"-" = lado fechado; os dois fechados saem com O e U nulos
+    const L = String.raw`(\d{1,3}(?:[.,]\d)?)`, P = String.raw`(?:\s+(?:(\d{1,3}[.,]\d{1,3})|suspens[oa]|suspended|fechad[oa]|closed|bloquead[oa]|locked|[-–—]))?`;
+    const OU = new RegExp(String.raw`^(?:over|mais de|mais|acima de)\s*${L}${P}\s+(?:under|menos de|menos|abaixo de)\s*${L}${P}(\s|$)`, "i");
+    const UO = new RegExp(String.raw`^(?:under|menos de|menos|abaixo de)\s*${L}${P}\s+(?:over|mais de|mais|acima de)\s*${L}${P}(\s|$)`, "i");
+    const od = (x) => (x ? num(x) : null);
     const pares = [];
     for (let i = 0; i < S.length; i++) {
       const t = tituloSh(S[i]);
       if (!t || /quarto|tempo|parte|half|quarter|dupl|tripl|tentativ|faltas|lances livres|turnover|perdas/i.test(t.est)) continue;
       const prox = S.slice(i + 1, i + 9).join(" ");
       let m = prox.match(OU);
-      if (m && m[1] === m[3]) { pares.push([t.est, t.jog, num(m[1]), num(m[2]), num(m[4])]); continue; }
+      if (m && m[1] === m[3]) { pares.push([t.est, t.jog, num(m[1]), od(m[2]), od(m[4])]); continue; }
       m = prox.match(UO);
-      if (m && m[1] === m[3]) pares.push([t.est, t.jog, num(m[1]), num(m[4]), num(m[2])]);
+      if (m && m[1] === m[3]) pares.push([t.est, t.jog, num(m[1]), od(m[4]), od(m[2])]);
     }
     return pares;
   }
   // nome do jogo na Shuffle: pelo endereço ".../73719694-orlando-magic-vs-philadelphia-76ers" → "Orlando Magic - Philadelphia 76ers"
   const jogoShuffle = () => {
-    const m = location.pathname.split("/").filter(Boolean).pop()?.match(/^\d+-(.+)-vs-(.+)$/);
+    const m = location.pathname.split("/").map((x) => x.match(/^\d+-(.+)-vs-(.+)$/)).find(Boolean);
     const cap = (x) => x.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return m ? `${cap(m[1])} - ${cap(m[2])}` : "";
   };
@@ -184,8 +200,9 @@
   const JOGO = { stake: jogoStake, shuffle: jogoShuffle, overtime: jogoOvertime }[CASA];
   const LEITOR = { stake: capturarStake, shuffle: capturarShuffle, overtime: capturarOvertime }[CASA];
   function capturar() {
+    const pares = LEITOR(); // antes do nome: na Overtime ele sai da leitura
     const nome = JOGO() || `${document.title || CASA} · evento ${(location.href.match(/event(?:Id=|\/)(\d+)/) || [, location.pathname.split("/").filter(Boolean).pop() || "?"])[1]}`;
-    return { nome, pares: LEITOR() };
+    return { nome, pares };
   }
   // textos dos elementos com preço (o suficiente para ajustar o leitor); nada da conta (saldo, nome) e nada da caixa
   function diagnosticoAqui() {
@@ -194,11 +211,11 @@
     return { url: location.origin + location.pathname, elementos: els.length, sombras: els.filter((el) => raiz(el)).length, capturado: LEITOR(), amostra: [...new Set(amostra.map((f) => JSON.stringify(f)))].map((x) => JSON.parse(x)) };
   }
 
-  // ---------- leitura automática (só Stake) ----------
-  const AUTO = CASA === "stake" && gm;
-  let autoV = AUTO && !!GM_getValue("auto_stake", false);
+  // ---------- leitura automática (cada casa com o seu liga/desliga) ----------
+  const AUTO = gm, CH_AUTO = `auto_${CASA}`;
+  let autoV = AUTO && !!GM_getValue(CH_AUTO, false);
   const ligada = () => autoV;
-  const ESPACO_MS = 500, DORME_MS = 10 * 60e3, VOLTA_MS = 3000;
+  const ESPACO_MS = 500, DORME_MS = 10 * 60e3, LEMBRA_MS = 10 * 60e3;
   const auto = (() => {
     if (!AUTO) return { muda() {}, agora() {} };
     const id = Math.random().toString(36).slice(2, 10);
@@ -206,6 +223,18 @@
     // pausa pedida pela aba: "so" = lê só os jogos da lista; "menos" = lê todos menos os da lista
     let pz = null, parada = false;
     const pausada = () => !!pz && (pz.modo === "so") !== pz.l.includes(nome);
+    // Overtime: o endereço não diz o jogo; o nome fica o mesmo enquanto os jogadores forem os mesmos (as apostas recentes da
+    // página trocam o tempo todo) e some depois de 60 s sem linhas. As outras: pelo endereço
+    let elenco = new Set(), ultLinhas = 0, href = "";
+    function nomeOvertime(pares) {
+      const J = new Set(pares.map((p) => p[1]));
+      if (!J.size) return nome && Date.now() - ultLinhas < 60e3 ? nome : "";
+      ultLinhas = Date.now();
+      if (!nome || [...J].filter((x) => elenco.has(x)).length < J.size / 2) { elenco = J; return `${jogoOvertime() || `jogo ${id.slice(0, 4)}`} · Overtime`; }
+      for (const x of J) elenco.add(x);
+      return nome;
+    }
+    const nomeEndereco = () => { const x = JOGO(); return x && CASA === "shuffle" ? `${x} · Shuffle` : x; };
     const limpa = () => { ant = new Map(); saiu = new Map(); };
     const envia = (o) => GM_setValue("tp_msg", JSON.stringify({ a: id, s: ++seq, casa: CASA, nome, t: Date.now(), oc: document.hidden, um: ultMut, n: ant.size, pausada: parada, ...o }));
     const arr = (k, v) => [k, v.est, v.jog, v.L, v.O, v.U, v.at, v.mudou, v.pri ? 1 : 0];
@@ -213,7 +242,10 @@
       clearTimeout(timer); timer = null;
       const t0 = performance.now(), agora = Date.now(), tm = primMut || agora;
       ultLeitura = agora; primMut = 0;
-      const jogo = JOGO();
+      let pares = null, jogo;
+      if (CASA !== "overtime") jogo = nomeEndereco();
+      else if (nome && pausada() && href === location.href) jogo = nome; // pausada: nem para saber o nome
+      else { pares = LEITOR(); jogo = nomeOvertime(pares); href = location.href; }
       if (jogo !== nome) { if (nome) envia({ tipo: "fim" }); nome = jogo; limpa(); cheio = true; }
       if (!nome) return;
       if (pausada()) { // não lê a página; só avisa uma vez (ou quando pedirem)
@@ -224,17 +256,18 @@
       }
       if (parada) { parada = false; limpa(); cheio = true; }
       const novo = new Map(), dif = [];
-      for (const [est, jog, L, O, U, at] of LEITOR()) {
+      for (const [est, jog, L, O, U, at] of pares || LEITOR()) {
         const k = `${est}|${jog}`;
         if (novo.has(k)) continue;
-        const a = ant.get(k), s = saiu.get(k), base = a || (s && agora - s.t < VOLTA_MS ? s.v : null);
+        // saiu da tela (aba, quadro fechado, lista rolada) e voltou igual: vale a hora da última mudança, não a da volta
+        const a = ant.get(k), base = a || saiu.get(k)?.v;
         const igual = base && base.L === L && base.O === O && base.U === U;
-        const v = { est, jog, L, O, U, at, mudou: igual ? base.mudou : agora, pri: igual ? base.pri : !base && !s };
+        const v = { est, jog, L, O, U, at, mudou: igual ? base.mudou : agora, pri: igual ? base.pri : !base };
         novo.set(k, v);
         if (!a || !igual || a.at !== at) dif.push(arr(k, v));
       }
       const some = [...ant.keys()].filter((k) => !novo.has(k));
-      for (const [k, s] of saiu) if (agora - s.t > 60e3 || novo.has(k)) saiu.delete(k);
+      for (const [k, s] of saiu) if (agora - s.t > LEMBRA_MS || novo.has(k)) saiu.delete(k);
       for (const k of some) saiu.set(k, { v: ant.get(k), t: agora });
       ant = novo;
       const ms = performance.now() - t0;
@@ -270,7 +303,7 @@
       pz = p.pausa && Array.isArray(p.pausa.l) ? { modo: p.pausa.modo === "so" ? "so" : "menos", l: p.pausa.l.map(String) } : null;
       const cheio = Array.isArray(p.quer) && (p.quer.includes("todos") || p.quer.includes(id));
       const s0 = seq;
-      if (cheio || ultPing - ultLeitura > 2000 || JOGO() !== nome || pausada() !== parada) leitura(cheio);
+      if (cheio || ultPing - ultLeitura > 2000 || (CASA !== "overtime" && nomeEndereco() !== nome) || pausada() !== parada) leitura(cheio);
       if (nome && seq === s0) envia({ tipo: "vivo" });
     });
     addEventListener("pagehide", () => { if (obs && nome) envia({ tipo: "fim" }); });
@@ -284,10 +317,11 @@
     return `📊 Trader Poly · ${jogos.length} jogo(s), ${n} linhas capturadas${velhos ? ` (${velhos} jogo(s) com mais de 30 min)` : ""}`;
   };
   const COMO = CASA === "stake"
-    ? "Abra o jogo › Mercados › aba \"Aposta ao Jogador\", deixe abertos os quadros dos jogadores (os dois times), role a lista até o fim e aperte D (ou \"Capturar esta tela\"). Depois, \"Abrir a comparação\". Leitura automática: liga na aba Casa × Painel ou no menu do Tampermonkey."
+    ? "Abra o jogo › Mercados › aba \"Aposta ao Jogador\", deixe abertos os quadros dos jogadores (os dois times), role a lista até o fim e aperte D (ou \"Capturar esta tela\"). Depois, \"Abrir a comparação\"."
     : CASA === "shuffle"
     ? "Abra o jogo › aba de mercados de jogadores (PLAYER_MARKETS), role a lista até o fim e aperte D (ou \"Capturar esta tela\"); se ela carrega aos poucos, capture de novo (as capturas se somam). No fim, \"Abrir a comparação\"."
     : "Abra o jogo (ele aparece à direita com \"Time A - Time B\") e, em cada aba (Pontos, Ressaltos, Assistências, Triplos do jogador), role a lista e aperte D (ou \"Capturar esta tela\"). As capturas se somam; no fim, \"Abrir a comparação\".";
+  const COMO_AUTO = " Leitura automática: liga na aba Casa × Painel ou no menu do Tampermonkey.";
   let mostrar = () => {}; // troca o texto da caixa (montada abaixo)
   const avisa = (t, peloMenu) => { mostrar(t); if (peloMenu) alert(`${resumo()}\n${t}`); };
   function acaoCapturar(peloMenu) {
@@ -352,7 +386,7 @@
     botao("Casas × DK", (m) => acaoAbrir(m, "dk"));
     botao("Limpar", acaoLimpar);
     botao("Diagnóstico", acaoDiagnostico);
-    mostrar(COMO);
+    mostrar(COMO + (AUTO ? COMO_AUTO : ""));
     const prende = () => { if (host && !host.isConnected) document.documentElement.appendChild(host); };
     prende();
     vigia = new MutationObserver(prende);
@@ -376,7 +410,7 @@
   }, true);
 
   if (typeof GM_registerMenuCommand === "function") {
-    if (AUTO) GM_registerMenuCommand("Leitura automática: ligar/desligar", () => { autoV = !autoV; GM_setValue("auto_stake", autoV); ajusta(); alert(`Leitura automática ${ligada() ? "LIGADA" : "desligada"}.`); });
+    if (AUTO) GM_registerMenuCommand("Leitura automática nesta casa: ligar/desligar", () => { autoV = !autoV; GM_setValue(CH_AUTO, autoV); ajusta(); alert(`Leitura automática ${ligada() ? "LIGADA" : "desligada"}.`); });
     GM_registerMenuCommand("📊 Capturar esta tela (tecla D)", () => acaoCapturar(true));
     GM_registerMenuCommand("Abrir a comparação (Casa × Painel)", () => acaoAbrir(true));
     GM_registerMenuCommand("Casas × DK (pré-jogo)", () => acaoAbrir(true, "dk"));
@@ -384,6 +418,6 @@
     GM_registerMenuCommand("Diagnóstico", () => acaoDiagnostico());
     if (gm) GM_registerMenuCommand("Mostrar/esconder a caixa nesta casa", () => { GM_setValue(`sem_caixa_${CASA}`, !GM_getValue(`sem_caixa_${CASA}`, false)); ajusta(); });
   }
-  if (AUTO) GM_addValueChangeListener("auto_stake", (_n, _velho, novo) => { autoV = !!novo; ajusta(); });
+  if (AUTO) GM_addValueChangeListener(CH_AUTO, (_n, _velho, novo) => { autoV = !!novo; ajusta(); });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", ajusta, { once: true }); else ajusta();
 })();
