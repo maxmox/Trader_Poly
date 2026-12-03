@@ -7,16 +7,17 @@
 import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
-import { mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
-import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS } from "./casaauto.js";
+import { NOMES, mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
+import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
 import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
 const VELHA_MIN = 3;
-const ST = { resumos: new Map(), buscado: new Map(), dados: null, mv: null, carregando: false };
+const ST = { resumos: new Map(), buscado: new Map(), dados: null, mv: null, carregando: false, partes: new Map(), html: new Map(), multi: "" };
 // ordem da tabela (12/11/2026, usuário: "ordenar por EV, as de maior EV no topo"): ev (padrão) | dif | nome
-let ORDEM = (() => { try { return localStorage.getItem("traderpoly.casa.ordem") || "ev"; } catch { return "ev"; } })();
+// 03/12/2026 (usuário): todos os jogos numa tabela só, ordenada por EV (ev = o nosso, evm = pelo mercado)
+let ORDEM = (() => { try { return localStorage.getItem("traderpoly.casa.ordem") === "evm" ? "evm" : "ev"; } catch { return "ev"; } })();
 const EV_SUSPEITO = 0.3;
 const evMax = (w) => (w.segura ? -Infinity : Math.max(w.evO ?? -Infinity, w.evU ?? -Infinity)); // em espera (⏸) não disputa o topo
 const evMerc = (w) => (w.segura ? -Infinity : Math.max(w.mk?.evO ?? -Infinity, w.mk?.evU ?? -Infinity));
@@ -230,15 +231,9 @@ function justaTxt(r, x, justa, cbm = null) {
   return `<b class="pc-mista" title="${esc(t)}">${num(justa)}</b>`;
 }
 
-// estado da leitura automática do jogo (ao lado do placar)
-function autoTxt(linhas) {
-  const xs = linhas.map((r) => r.x).filter(Boolean);
-  if (!xs.length) return "";
-  const vivo = Math.max(...xs.map((x) => x.vivo));
-  if (Date.now() - vivo > SEM_SINAL_MS) return ` <span style="color:var(--warn)">· sem leitura há ${Math.round((Date.now() - vivo) / 1000)} s</span>`;
-  return xs.every((x) => x.oc) ? ` <span class="muted" title="A janela da casa está escondida (outra aba na frente, minimizada ou coberta): o Chrome pode atrasar a página.">· lendo (janela escondida)</span>` : ` <span class="muted">· lendo ao vivo</span>`;
-}
-function jogoHtml(g, s, linhas, d) {
+function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
+  const c0 = s?.header?.competitions?.[0], vv = c0?.status?.type?.state === "in";
+  const rotulo = multiJogo ? `${esc(g.fora)} @ ${esc(g.casa)}${vv ? ` · ${esc(c0.status.type.shortDetail || "")}` : ""}` : "";
   const mkJ = d.mv ? linhasDoJogo(d.mv, g) : null; // DK/FanDuel ao vivo (PropLine pelo Worker)
   const comp = s?.header?.competitions?.[0];
   const st = comp?.status;
@@ -262,7 +257,6 @@ function jogoHtml(g, s, linhas, d) {
   let sinais = [];
   try { sinais = sinaisJogo(g, s, d); } catch { /* sem sinais */ }
   const sinalDe = (aid, k) => sinais.find((x) => x.j.aid === aid && x.k === k);
-  const idade = Math.round((Date.now() - Math.min(...linhas.map((r) => r.em || Date.now()))) / 60e3);
   const rows = linhas.map((r) => {
     const { b, ag, x } = est.get(r.j.aid);
     if (b?.dnp) return { r, fora: "não está jogando" };
@@ -316,12 +310,11 @@ function jogoHtml(g, s, linhas, d) {
     const segura = (ue != null && ue <= 30) || antesLance || !!hold;
     return { r, feito, justa, sn, ch, evO, evU, ks, cb, mk, uMs, ue, antesLance, hold, segura, cbm: cbm?.justa != null && feito === cbm.feito ? cbm : null };
   });
-  // ordem: maior EV (padrão), maior diferença justa − linha ou nome
-  const cmp = { ev: (a, b) => evMax(b) - evMax(a) || Math.abs(b.dif) - Math.abs(a.dif), evm: (a, b) => evMerc(b) - evMerc(a) || evMax(b) - evMax(a), dif: (a, b) => Math.abs(b.dif) - Math.abs(a.dif), nome: (a, b) => a.r.j.nome.localeCompare(b.r.j.nome) || a.r.k.localeCompare(b.r.k) }[ORDEM] || ((a, b) => evMax(b) - evMax(a));
-  const ok = rows.filter((w) => !w.fora).map((w) => ({ ...w, dif: w.justa - w.r.L })).sort(cmp);
+  const ok = rows.filter((w) => !w.fora).map((w) => ({ ...w, dif: w.justa - w.r.L }));
   let temRegra = false;
   const fora = rows.filter((w) => w.fora);
-  const corpo = ok.map(({ r, feito, justa, dif, sn, ch, evO, evU, cb, mk, cbm, uMs, ue, antesLance, hold, segura }) => {
+  const itens = ok.map((w) => {
+    const { r, feito, justa, dif, sn, ch, evO, evU, cb, mk, cbm, uMs, ue, antesLance, hold, segura } = w;
     const { b, ag } = est.get(r.j.aid);
     const dot = ag ? `<span class="dot${ag.quadra ? " on" : ""}" title="${ag.quadra ? "em quadra" : "no banco"}"></span>` : "";
     const naoEntrou = b && !b.min && !ag?.quadra;
@@ -361,61 +354,110 @@ function jogoHtml(g, s, linhas, d) {
     const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`
       : hold ? `<div class="pc-ev espera" title="${esc(hold[1])}">⏸ ${hold[0]}</div>`
       : vivoJ && segura ? `<div class="pc-ev espera" title="${antesLance ? `Esta linha da casa foi capturada às ${hhmm(r.em)}, antes do último lance dele nesta estatística: é a linha de antes do lance (a casa já mexeu ou suspendeu). Sem EV: capture de novo (D).` : `Lance dele há ${ue} s nesta estatística: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`}">⏸ ${antesLance ? "captura antes do lance" : "espere"}</div>` : "";
-    return `<tr data-k="${r.j.aid}|${r.k}|${r.casa}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${sub}</td>
+    const ch1 = `${r.j.aid}|${r.k}|${r.casa}`;
+    const jg = rotulo || multiCasa ? `<small class="cv-sub">${[rotulo, multiCasa ? esc(CASAS[r.casa] || r.casa) : ""].filter(Boolean).join(" · ")}</small>` : "";
+    return { k: ch1, w, html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
       <td class="n">${!r.O && !r.U ? `${num(r.L)} <span class="muted">· suspensa</span>` : r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
       <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa, cbm)} <span class="muted">± ${num(ch.dp)}</span>${sinal}<small class="cv-dif" title="linha justa − linha da casa"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b> <span class="muted">vs casa</span></small></td>
       <td class="n cv-ch">${segura ? "" : chanceHtml(ch, evO, evU)}${concTxt}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${suspeito && !segura ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
-      <td class="n cv-mk">${mercadoHtml(segura && mk ? { ...mk, over: null } : mk, r)}<div class="cv-cal">${calibHtml(cb)}</div></td></tr>`;
-  }).join("");
-  const fm = ORDEM === "evm" ? evMerc : evMax;
-  const melhor = ok.length ? fm(ok.reduce((a, b) => (fm(b) > fm(a) ? b : a))) : -Infinity;
-  return { melhor, html: `<div class="panel" data-g="${g.id}"><p style="margin:0 0 6px">${placarHtml(g, s)}${autoTxt(linhas)}${linhas[0]?.em && linhas.some((r) => !r.x) ? ` <span class="muted">· odds das ${hhmm(Math.min(...linhas.map((r) => r.em || Date.now())))}</span>` : ""}</p>
-    ${idade > VELHA_MIN && st?.type?.state === "in" ? `<p class="banner">Odds capturadas há ${idade} min — o jogo andou desde então. Capture de novo.</p>` : ""}
-    ${ok.length ? `<div class="tbl-wrap"><table class="props-tab campeon-tab"><thead><tr><th>Jogador</th><th class="n">Casa<small>linha · Mais / Menos</small></th><th class="n">Linha justa<small>Painel, agora · − casa</small></th><th class="n">Chance · valor<small>lado de maior EV com a odd da casa</small></th><th class="n" title="Linha principal da DraftKings (DK) e da FanDuel (FD) agora, pelo PropLine: linha · chance do Over sem margem. Embaixo, a chance dessas casas levada à linha da SUA casa (com o que ele já fez e a dispersão dele) e o EV da sua odd por essa chance: verde = EV ≥ 5%. Se a sua casa está atrasada em relação à DK/FD, aparece aqui. Embaixo, a calibração: Over real contra a linha justa × esperado pelo modelo, nesta temporada, em pp: do jogador (nesta estatística, jogo todo), do time dele (mesma estatística, linha DK e placar) e da liga na situação de agora (papel, linha DK, quadra/banco, placar, minuto). Verde = a justa costuma ficar baixa (Over); vermelho = alta (Under); apagado = dentro do acaso. Passe o mouse na célula para os números.">Mercado ao vivo · calibração<small>DK / FD · EV pelo mercado · jog/time/liga (pp)</small></th></tr></thead><tbody>${corpo}</tbody></table></div>` : ""}
-    ${temRegra ? `<p class="hint cv-regras">📐 <b>regra +X%</b> = a linha cumpre uma regra refinada que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos; EV ≥ 6% no lado); 🔥 = ROI acima de 27% ou rebotes Over com a calibração dele concordando (+20% no teste, +26% quando forte); ⚠ cal = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (no teste rendeu ~0). <b>As regras se sobrepõem</b>: a mesma aposta costuma cumprir mais de uma (ex.: "Q3–Q4 + titular em quadra" e "só no Q4") — os ROIs não se somam, vale o da mais forte. Aqui o EV é com a odd desta casa; o teste foi com a da FD. Passe o mouse no selo para ver cada regra.</p>` : ""}
-    ${fora.length ? `<p class="muted">Sem conta: ${fora.map((w) => `${esc(w.r.j.nome)} ${NOME_K[w.r.k]} (${w.fora})`).join(" · ")}</p>` : ""}</div>` };
+      <td class="n cv-mk">${mercadoHtml(segura && mk ? { ...mk, over: null } : mk, r)}<div class="cv-cal">${calibHtml(cb)}</div></td></tr>` };
+  });
+  return { itens, temRegra, fora };
 }
 
-// leitura automática (03/12/2026): só a casa mudou → refaz as linhas dos jogos que mudaram com o que já está na memória, SEM
-// consultar ESPN nem PropLine. As linhas não trocam de lugar (a ordem é refeita no redesenho de 10 s). false = precisa do completo
-function redesenharCasa(el, dia) {
-  if (!ST.dados || !el.querySelector("#cv-topo")) return false;
-  const mud = mudancas();
-  if (mud.has("*")) return false;
-  const { linhas } = linhasDaColeta(lerColetas(), dia);
-  // jogos mostrados que perderam ou ganharam linhas também contam
-  const ids = new Set(linhas.filter((r) => mud.has(r.ev)).map((r) => String(r.g.id)));
-  const vivos = new Set(linhas.map((r) => String(r.g.id)));
-  if ([...el.querySelectorAll("[data-g]")].some((p) => !vivos.has(p.dataset.g))) return false;
-  for (const id of ids) {
-    const g = dia.jogos.find((x) => String(x.id) === id), velho = el.querySelector(`[data-g="${id}"]`);
-    if (!velho || !ST.resumos.has(g.id)) return false;
-    const tp = document.createElement("template");
-    tp.innerHTML = jogoHtml(g, ST.resumos.get(g.id), linhas.filter((r) => String(r.g.id) === id), ST.dados).html;
-    const novo = tp.content.firstElementChild, corpoV = velho.querySelector("tbody"), corpoN = novo.querySelector("tbody");
-    if (!corpoV || !corpoN) { velho.replaceWith(novo); continue; }
-    velho.querySelector("p").replaceWith(novo.querySelector("p"));
-    const trs = new Map([...corpoV.querySelectorAll("tr[data-k]")].map((x) => [x.dataset.k, x]));
-    for (const tr of [...corpoN.querySelectorAll("tr[data-k]")]) {
-      const a = trs.get(tr.dataset.k);
-      trs.delete(tr.dataset.k);
-      if (!a) corpoV.appendChild(tr); else if (a.outerHTML !== tr.outerHTML) a.replaceWith(tr);
-    }
-    for (const x of trs.values()) x.remove();
-  }
-  desenhou();
-  const m = el.querySelector("#cv-topo");
-  if (m) m.innerHTML = topoAuto();
-  return true;
-}
 // linha de estado da leitura automática: ligar/desligar, jogos lidos e a medida (mudança na casa → na tela)
 function topoAuto() {
   const o = casaAutoInstalada();
-  if (!o) return `<span class="muted">Leitura automática (Stake): coletor 2.0 não encontrado — <a href="js/campeon.user.js" target="_blank" rel="noopener">instalar/atualizar</a> e recarregar esta página.</span>`;
+  if (!o) return `<span class="muted">Leitura automática (Stake): coletor 2.1 não encontrado — <a href="js/campeon.user.js" target="_blank" rel="noopener">instalar/atualizar</a> e recarregar esta página.</span>`;
   const m = medida(), ab = abasAuto(), s1 = (v) => num(v, 1);
-  return `<button type="button" class="chip" data-auto aria-pressed="${o.ligada}"${o.ligada ? ` style="background:var(--accent);color:var(--panel);border-color:var(--accent)"` : ""}>Leitura automática Stake: ${o.ligada ? "ligada" : "desligada"}</button>${o.ligada ? ` <span class="muted">${ab.length ? `${ab.length} janela(s)` : "nenhuma janela de jogo da Stake respondeu ainda"}${m ? ` · <span title="Da mudança na página da casa até a linha redesenhada aqui; ${m.n} mudanças. Leitura da página: ${Math.round(m.ms)} ms.">mudança → tela ${s1(m.ult)} s (mediana ${s1(m.med)}, p90 ${s1(m.p90)})</span>` : ""}</span>` : ""}`;
+  return `<button type="button" class="chip" data-auto aria-pressed="${o.ligada}"${o.ligada ? ` style="background:var(--accent);color:var(--panel);border-color:var(--accent)"` : ""}>Leitura automática Stake: ${o.ligada ? "ligada" : "desligada"}</button>${parseFloat(o.versao) < 2.1 ? ` <span style="color:var(--warn)">coletor ${esc(o.versao)}: <a href="js/campeon.user.js" target="_blank" rel="noopener">atualize para o 2.1</a> (para pausar jogos de verdade)</span>` : ""}${o.ligada ? ` <span class="muted">${ab.length ? `${ab.length} janela(s)` : "nenhuma janela de jogo da Stake respondeu ainda"}${m ? ` · <span title="Da mudança na página da casa até a linha redesenhada aqui; ${m.n} mudanças. Leitura da página: ${Math.round(m.ms)} ms.">mudança → tela ${s1(m.ult)} s (mediana ${s1(m.med)}, p90 ${s1(m.p90)})</span>` : ""}</span>` : ""}`;
+}
+
+const CABECA = `<thead><tr><th>Jogador</th><th class="n">Casa<small>linha · Mais / Menos</small></th><th class="n">Linha justa<small>Painel, agora · − casa</small></th><th class="n">Chance · valor<small>lado de maior EV com a odd da casa</small></th><th class="n" title="Linha principal da DraftKings (DK) e da FanDuel (FD) agora, pelo PropLine: linha · chance do Over sem margem. Embaixo, a chance dessas casas levada à linha da SUA casa (com o que ele já fez e a dispersão dele) e o EV da sua odd por essa chance: verde = EV ≥ 5%. Se a sua casa está atrasada em relação à DK/FD, aparece aqui. Embaixo, a calibração: Over real contra a linha justa × esperado pelo modelo, nesta temporada, em pp: do jogador (nesta estatística, jogo todo), do time dele (mesma estatística, linha DK e placar) e da liga na situação de agora (papel, linha DK, quadra/banco, placar, minuto). Verde = a justa costuma ficar baixa (Over); vermelho = alta (Under); apagado = dentro do acaso. Passe o mouse na célula para os números.">Mercado ao vivo · calibração<small>DK / FD · EV pelo mercado · jog/time/liga (pp)</small></th></tr></thead>`;
+const REGRAS_TXT = `<p class="hint cv-regras">📐 <b>regra +X%</b> = a linha cumpre uma regra refinada que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos; EV ≥ 6% no lado); 🔥 = ROI acima de 27% ou rebotes Over com a calibração dele concordando (+20% no teste, +26% quando forte); ⚠ cal = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (no teste rendeu ~0). <b>As regras se sobrepõem</b>: a mesma aposta costuma cumprir mais de uma (ex.: "Q3–Q4 + titular em quadra" e "só no Q4") — os ROIs não se somam, vale o da mais forte. Aqui o EV é com a odd desta casa; o teste foi com a da FD. Passe o mouse no selo para ver cada regra.</p>`;
+const COMO_LER = `<p class="muted">Linha da casa (capturada pelo coletor) × <b>linha justa do Painel agora</b> (o que ele já fez + ritmo × minutos que faltam — o mesmo número da aba Painel). <b>Justa − linha</b>: ▲ azul = justa acima da linha da casa, ▼ laranja = abaixo. Todos os jogos numa tabela só, maior EV no topo. <b>± desvio</b> e <b>chance</b>: ao vivo, o que falta é tratado como contagem com a dispersão própria do jogador (concentrado × tudo-ou-nada, medida nos jogos de 2024-27) — com a mesma projeção, quem é concentrado acerta mais linhas baixas. <b>Antes do jogo</b> a chance vem da odd sem margem da DraftKings (marca "DK"): no teste de 11/11 a nossa dispersão com a linha como média perdeu da DK antes do jogo. EV = chance × odd − 1. Na casa: capture (D) e clique em <b>"Abrir a comparação"</b> (coletor 1.19).</p>
+      <p class="muted"><b>Selo dos minutos</b> ao lado do nome (passe o mouse para ver o motivo): <span class="selo-min" style="color:var(--good);border-color:var(--good)">min ✓</span> confiável, <span class="selo-min" style="color:var(--warn);border-color:var(--warn)">min ~</span> atenção, <span class="selo-min n2" style="color:var(--bad);border-color:var(--bad)">min ?</span> incerto (em casos assim ~1 em 5 joga 70% ou menos do previsto): a linha justa depende dos minutos — confira a rotação antes. Linha com minutos incertos não ganha o fundo verde. <b>EV de 30%+</b> também não: ao vivo, contra a linha da casa, quase sempre é informação que falta ao modelo (nas apostas de 10–11/11, com EV a favor o Painel dava 70% de chance em média e acertou 37%) — o Painel não está calibrado contra linhas ao vivo; use para confirmar a sua leitura.</p>`;
+const APELIDO = /[a-z0-9]+$/i;
+// jogo da análise do dia pelo nome que a casa usa no endereço (apelidos dos dois times); pausado não tem linhas para casar
+function jogoDoNome(nome, dia) {
+  const n = ` ${String(nome).toLowerCase()} `;
+  return dia.jogos.find((g) => [g.casa, g.fora].every((t) => NOMES[t] && n.includes(` ${NOMES[t].match(APELIDO)[0].toLowerCase()} `))) || null;
+}
+// um botão por jogo: placar e estado; clicar pausa ou volta a ler aquela janela da casa; "só este" deixa só ela
+function jogosTxt(dia, linhas) {
+  const o = casaAutoInstalada(), agora = Date.now(), nomes = new Map();
+  for (const t of abasAuto()) { const a = nomes.get(t.nome); if (!a || t.vivo > a.vivo) nomes.set(t.nome, t); }
+  const usados = new Set();
+  const autos = o?.ligada ? [...nomes.values()].map((t) => {
+    const g = linhas.find((r) => r.ev === t.nome)?.g || jogoDoNome(t.nome, dia);
+    const pz = pausado(t.nome), mudo = agora - t.vivo > SEM_SINAL_MS;
+    if (g && !pz) usados.add(g.id);
+    const est = pz ? "pausado" : mudo ? `sem leitura há ${Math.round((agora - t.vivo) / 1000)} s` : t.oc ? "lendo (escondida)" : "lendo";
+    return `<span class="cv-jg${pz ? " off" : mudo ? " mudo" : ""}"><button type="button" data-pausa="${esc(t.nome)}" aria-pressed="${!pz}" title="${pz ? "Voltar a ler esta janela da casa" : "Parar de ler esta janela da casa"}">${pz ? "○" : "●"} ${g ? (pz ? `<b>${esc(g.fora)} @ ${esc(g.casa)}</b>` : placarHtml(g, ST.resumos.get(g.id))) : esc(t.nome.replace(/ · \d+$/, ""))} <span class="muted">· ${est}</span></button>${nomes.size > 1 ? `<button type="button" class="cv-so" data-so="${esc(t.nome)}" title="Ler só esta janela (as outras ficam pausadas)">só este</button>` : ""}</span>`;
+  }) : [];
+  // capturas manuais (Shuffle, Overtime ou Stake sem a automática)
+  const man = dia.jogos.map((g) => [g, linhas.filter((r) => r.g.id === g.id && !r.x)]).filter(([, l]) => l.length).map(([g, l]) => {
+    const em = Math.min(...l.map((r) => r.em || agora)), min = Math.round((agora - em) / 60e3);
+    const velha = min > VELHA_MIN && ST.resumos.get(g.id)?.header?.competitions?.[0]?.status?.type?.state === "in";
+    return `<span class="cv-jg">${placarHtml(g, ST.resumos.get(g.id))} <span class="muted">· ${esc([...new Set(l.map((r) => CASAS[r.casa] || r.casa))].join(", "))}</span> <span${velha ? ` style="color:var(--warn)" title="O jogo andou desde então: capture de novo."` : ` class="muted"`}>odds das ${hhmm(em)}${velha ? ` (há ${min} min)` : ""}</span></span>`;
+  });
+  return [...autos, ...man, temPausa() && autos.length ? `<button type="button" class="chip" data-todos>ler todos</button>` : ""].join(" ");
+}
+const cmpOrdem = (a, b) => (ORDEM === "evm" ? evMerc(b.w) - evMerc(a.w) : 0) || evMax(b.w) - evMax(a.w) || Math.abs(b.w.dif) - Math.abs(a.w.dif) || a.k.localeCompare(b.k);
+// tabela única: troca só as linhas que mudaram; a ordem por EV é refeita na hora, menos com o mouse em cima (não foge do dedo)
+function pintar(el, dia, linhas) {
+  const itens = [...ST.partes.values()].flatMap((p) => p.itens).sort(cmpOrdem);
+  const tb = el.querySelector("#cv-corpo"), velhas = new Map([...tb.children].map((x) => [x.dataset.k, x]));
+  const parada = tb.matches(":hover"), tp = document.createElement("template");
+  const novas = new Map();
+  for (const it of itens) {
+    let tr = velhas.get(it.k);
+    velhas.delete(it.k);
+    if (!tr || ST.html.get(it.k) !== it.html) {
+      tp.innerHTML = it.html;
+      const n = tp.content.firstElementChild;
+      if (tr) tr.replaceWith(n); else tb.appendChild(n);
+      tr = n;
+    }
+    novas.set(it.k, it.html);
+  }
+  for (const x of velhas.values()) x.remove();
+  ST.html = novas;
+  if (!parada) {
+    const por = new Map([...tb.children].map((x) => [x.dataset.k, x]));
+    itens.forEach((it, i) => { const tr = por.get(it.k); if (tb.children[i] !== tr) tb.insertBefore(tr, tb.children[i] || null); });
+  }
+  const poe = (id, h) => { const e = el.querySelector(id); if (e && e._h !== h) { e.innerHTML = h; e._h = h; } };
+  el.querySelector("#cv-tab").hidden = !itens.length;
+  poe("#cv-jogos", jogosTxt(dia, linhas));
+  poe("#cv-topo", topoAuto());
+  poe("#cv-regra", [...ST.partes.values()].some((p) => p.temRegra) ? REGRAS_TXT : "");
+  const fora = [...ST.partes.values()].flatMap((p) => p.fora);
+  poe("#cv-fora", fora.length ? `Sem conta: ${fora.map((w) => `${esc(w.r.j.nome)} ${NOME_K[w.r.k]} (${w.fora})`).join(" · ")}` : "");
+  poe("#cv-ordem", `Ordenar por: ${[["ev", "maior EV"], ["evm", "maior EV pelo mercado"]].map(([k, t]) => `<button type="button" class="chip" data-ordem="${k}" aria-pressed="${ORDEM === k}" style="${ORDEM === k ? "background:var(--accent);color:var(--panel);border-color:var(--accent)" : ""}">${t}</button>`).join(" ")}`);
+  desenhou();
+}
+const multiDe = (linhas) => `${new Set(linhas.map((r) => r.g.id)).size > 1 ? "j" : ""}${new Set(linhas.map((r) => r.casa)).size > 1 ? "c" : ""}`;
+// refaz as contas dos jogos pedidos (todos = null) com o que está na memória
+function refazer(dia, linhas, ids) {
+  const m = multiDe(linhas);
+  if (m !== ST.multi) { ST.multi = m; ids = null; }
+  const vivos = new Set(linhas.map((r) => r.g.id));
+  for (const id of [...ST.partes.keys()]) if (!vivos.has(id)) ST.partes.delete(id);
+  for (const g of dia.jogos) if (vivos.has(g.id) && (!ids || ids.has(g.id) || !ST.partes.has(g.id)))
+    ST.partes.set(g.id, parteJogo(g, ST.resumos.get(g.id), linhas.filter((r) => r.g.id === g.id), ST.dados, m.includes("j"), m.includes("c")));
+}
+// leitura automática: só a casa mudou → refaz os jogos que mudaram SEM consultar ESPN nem PropLine. false = precisa do completo
+function redesenharCasa(el, dia) {
+  if (!ST.dados || !el.querySelector("#cv-corpo") || ST.dia !== dia) return false;
+  const mud = mudancas();
+  const { linhas } = linhasDaColeta(lerColetas(), dia);
+  if (linhas.some((r) => !ST.resumos.has(r.g.id))) return false; // jogo novo: busca o placar
+  refazer(dia, linhas, mud.has("*") ? null : new Set(linhas.filter((r) => mud.has(r.ev)).map((r) => r.g.id)));
+  pintar(el, dia, linhas);
+  return true;
 }
 
 export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
@@ -437,33 +479,44 @@ export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
       try { ST.resumos.set(g.id, await espn(`/summary?event=${g.id}`)); } catch { /* fica com o anterior */ }
     }));
     mudancas(); // o desenho completo já leva tudo, inclusive o que a casa mudou enquanto a ESPN respondia
-    ({ linhas, sem } = linhasDaColeta(coletas, dia));
+    ({ linhas, sem } = linhasDaColeta(lerColetas(), dia));
     const casas = Object.entries(coletas).filter(([, co]) => co?.eventos?.length);
     const resumo = casas.map(([c, co]) => `<b>${esc(CASAS[c] || c)}</b>: captura das ${hhmm(co.em)} · ${co.eventos.length} jogo(s) · ${linhas.filter((r) => r.casa === c).length} linhas casadas com o Painel`).join(" · ");
     const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     const mvTxt = d.mv?.em ? `DK/FanDuel ao vivo das ${new Date(d.mv.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}${erroMercado() ? ` <span style="color:var(--warn)">(${esc(erroMercado())})</span>` : ""}` : `<span style="color:var(--warn)">DK/FanDuel ao vivo indisponível${erroMercado() ? `: ${esc(erroMercado())}` : ""}</span>`;
-    el.innerHTML = `<section class="panel"><h2>Casa × Painel</h2>
-      <p class="muted">Linha da casa (capturada pelo coletor) × <b>linha justa do Painel agora</b> (o que ele já fez + ritmo × minutos que faltam — o mesmo número da aba Painel). <b>Justa − linha</b>: ▲ azul = justa acima da linha da casa, ▼ laranja = abaixo. Ordem padrão: maior EV no topo (os jogos também, pelo melhor EV). <b>± desvio</b> e <b>chance</b>: ao vivo, o que falta é tratado como contagem com a dispersão própria do jogador (concentrado × tudo-ou-nada, medida nos jogos de 2024-27) — com a mesma projeção, quem é concentrado acerta mais linhas baixas. <b>Antes do jogo</b> a chance vem da odd sem margem da DraftKings (marca "DK"): no teste de 11/11 a nossa dispersão com a linha como média perdeu da DK antes do jogo. EV = chance × odd − 1. Na casa: capture (D) e clique em <b>"Abrir a comparação"</b> (coletor 1.19).</p>
-      <p class="muted"><b>Selo dos minutos</b> ao lado do nome (passe o mouse para ver o motivo): <span class="selo-min" style="color:var(--good);border-color:var(--good)">min ✓</span> confiável, <span class="selo-min" style="color:var(--warn);border-color:var(--warn)">min ~</span> atenção, <span class="selo-min n2" style="color:var(--bad);border-color:var(--bad)">min ?</span> incerto (em casos assim ~1 em 5 joga 70% ou menos do previsto): a linha justa depende dos minutos — confira a rotação antes. Linha com minutos incertos não ganha o fundo verde. <b>EV de 30%+</b> também não: ao vivo, contra a linha da casa, quase sempre é informação que falta ao modelo (nas apostas de 10–11/11, com EV a favor o Painel dava 70% de chance em média e acertou 37%) — o Painel não está calibrado contra linhas ao vivo; use para confirmar a sua leitura.</p>
-      <p id="cv-topo">${topoAuto()}</p>
-      ${casas.length || jogos.length ? `<p class="muted">${resumo}${resumo ? " · " : ""}atualizado às ${hora} · análise das ${horaAnalise(dia)} (a mesma do Painel se o horário bater) · ${mvTxt} ·<a href="#" id="cv-limpar">limpar as coletas</a></p>` : `<div class="vazio"><b>Nenhuma captura ainda.</b><span>Capture na casa com o coletor e abra no Painel.</span></div>`}
-      ${jogos.length ? `<div class="chips" role="group" aria-label="Ordem">Ordenar por: ${[["ev", "maior EV"], ["evm", "maior EV pelo mercado"], ["dif", "maior diferença"], ["nome", "jogador"]].map(([k, t]) => `<button type="button" class="chip" data-ordem="${k}" aria-pressed="${ORDEM === k}" style="${ORDEM === k ? "background:var(--accent);color:var(--panel);border-color:var(--accent)" : ""}">${t}</button>`).join(" ")} <span class="muted">· verde = EV ≥ 5%</span></div>` : ""}
-      ${jogos.map((g) => jogoHtml(g, ST.resumos.get(g.id), linhas.filter((r) => r.g.id === g.id), d)).sort((a, b) => (ORDEM === "ev" || ORDEM === "evm" ? b.melhor - a.melhor : 0)).map((x) => x.html).join("")}
-      ${sem.length ? `<details><summary class="muted">${sem.length} mercados sem par (jogador fora da análise do dia, estatística sem projeção ou mercado parcial)</summary><p class="muted">${sem.slice(0, 150).map(esc).join(" · ")}</p></details>` : ""}
-    </section>`;
-    desenhou();
-    el.onclick = (e) => { if (e.target.closest?.("[data-auto]")) ligarCasaAuto(!casaAutoInstalada()?.ligada); };
-    for (const b of el.querySelectorAll("[data-ordem]")) b.onclick = () => {
-      ORDEM = b.dataset.ordem;
-      try { localStorage.setItem("traderpoly.casa.ordem", ORDEM); } catch { /* sem armazenamento */ }
-      ST.carregando = false;
-      mostrarCasaVivo(el, dia, espn);
-    };
-    el.querySelector("#cv-limpar")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      try { localStorage.removeItem("casas-coleta"); } catch { /* sem armazenamento */ }
-      ST.carregando = false;
-      mostrarCasaVivo(el, dia, espn);
-    });
+    if (!el.querySelector("#cv-corpo") || ST.dia !== dia) {
+      if (ST.dia !== dia) { ST.partes.clear(); ST.dia = dia; }
+      ST.html = new Map();
+      el.innerHTML = `<section class="panel"><h2>Casa × Painel</h2>
+      <p id="cv-topo"></p><div id="cv-jogos" class="chips"></div><div id="cv-info"></div><div id="cv-ordem" class="chips" role="group" aria-label="Ordem"></div>
+      <div class="tbl-wrap" id="cv-tab"><table class="props-tab campeon-tab">${CABECA}<tbody id="cv-corpo"></tbody></table></div>
+      <div id="cv-regra"></div><p class="muted" id="cv-fora"></p>
+      <details><summary class="muted">Como ler</summary>${COMO_LER}</details>
+      <details id="cv-sem" hidden><summary class="muted"></summary><p class="muted"></p></details></section>`;
+      el.onclick = (e) => {
+        const b = e.target.closest?.("button, a");
+        if (!b) return;
+        if (b.dataset.auto != null) ligarCasaAuto(!casaAutoInstalada()?.ligada);
+        else if (b.dataset.pausa) alternarPausa(b.dataset.pausa);
+        else if (b.dataset.so) lerSo(b.dataset.so);
+        else if (b.dataset.todos != null) lerTodos();
+        else if (b.dataset.ordem) {
+          ORDEM = b.dataset.ordem;
+          try { localStorage.setItem("traderpoly.casa.ordem", ORDEM); } catch { /* sem armazenamento */ }
+          pintar(el, ST.dia, linhasDaColeta(lerColetas(), ST.dia).linhas);
+        } else if (b.id === "cv-limpar") {
+          e.preventDefault();
+          try { localStorage.removeItem("casas-coleta"); } catch { /* sem armazenamento */ }
+          mostrarCasaVivo(el, ST.dia, espn);
+        }
+      };
+    }
+    el.querySelector("#cv-info").innerHTML = casas.length || jogos.length || abasAuto().length ? `<p class="muted">${resumo}${resumo ? " · " : ""}atualizado às ${hora} · análise das ${horaAnalise(dia)} (a mesma do Painel se o horário bater) · ${mvTxt}${casas.length ? ` · <a href="#" id="cv-limpar">limpar as capturas manuais</a>` : ""}</p>` : `<div class="vazio"><b>Nenhuma leitura ainda.</b><span>Ligue a leitura automática (Stake) ou capture na casa com o coletor (D).</span></div>`;
+    const ds = el.querySelector("#cv-sem");
+    ds.hidden = !sem.length;
+    ds.querySelector("summary").textContent = `${sem.length} mercados sem par (jogador fora da análise do dia, estatística sem projeção ou mercado parcial)`;
+    ds.querySelector("p").textContent = sem.slice(0, 150).join(" · ");
+    refazer(dia, linhas, null);
+    pintar(el, dia, linhas);
   } finally { ST.carregando = false; }
 }

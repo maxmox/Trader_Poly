@@ -7,7 +7,7 @@
 import { nomeChave } from "./core.js";
 import { chanceAcima, chanceLinha, phiDe } from "./painel.js";
 
-const NOMES = { // sigla da ESPN → nome do PropLine
+export const NOMES = { // sigla da ESPN → nome do PropLine
   ATL: "Atlanta Hawks", BOS: "Boston Celtics", BKN: "Brooklyn Nets", CHA: "Charlotte Hornets", CHI: "Chicago Bulls",
   CLE: "Cleveland Cavaliers", DAL: "Dallas Mavericks", DEN: "Denver Nuggets", DET: "Detroit Pistons", GS: "Golden State Warriors",
   HOU: "Houston Rockets", IND: "Indiana Pacers", LAC: "Los Angeles Clippers", LAL: "Los Angeles Lakers", MEM: "Memphis Grizzlies",

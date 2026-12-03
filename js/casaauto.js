@@ -8,6 +8,23 @@ const ST = { ola: null, abas: new Map(), mudou: new Set(), lat: [], pend: [], qu
 const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const odd = (v) => (n(v) != null && v > 1 && v < 1000 ? v : null);
 const txt = (v) => String(v ?? "").slice(0, 80);
+// jogos que ele não quer ler agora (vale para todas as abas do Painel deste navegador; esquece depois de 8 h)
+const CH_PAUSA = "traderpoly.casa.pausa";
+function lerPausa() {
+  try { const p = JSON.parse(localStorage.getItem(CH_PAUSA) || "null"); if (p && Array.isArray(p.l) && Date.now() - p.t < 8 * 3600e3) return { modo: p.modo === "so" ? "so" : "menos", l: p.l.map(String) }; } catch { /* sem armazenamento */ }
+  return { modo: "menos", l: [] };
+}
+export const pausado = (nome) => { const p = lerPausa(); return (p.modo === "so") !== p.l.includes(nome); };
+export const temPausa = () => { const p = lerPausa(); return p.modo === "so" || p.l.length > 0; };
+function gravarPausa(p) {
+  try { localStorage.setItem(CH_PAUSA, JSON.stringify({ ...p, t: Date.now() })); } catch { /* sem armazenamento */ }
+  for (const t of ST.abas.values()) ST.mudou.add(t.nome);
+  pingar();
+  ST.ult = 0; avisar(); // o clique responde na hora
+}
+export function alternarPausa(nome) { const p = lerPausa(); gravarPausa({ modo: p.modo, l: p.l.includes(nome) ? p.l.filter((x) => x !== nome) : [...p.l, nome] }); }
+export const lerSo = (nome) => gravarPausa({ modo: "so", l: [nome] });
+export const lerTodos = () => gravarPausa({ modo: "menos", l: [] });
 // [chave, estatística, jogador, L, O, U, atual, mudou, primeira leitura] → registro (só números e texto curto)
 function registro(x) {
   if (!Array.isArray(x) || n(x[3]) == null) return null;
@@ -28,7 +45,7 @@ function receber(m) {
   }
   // "sem sinal" que voltou também precisa redesenhar
   if (t.vivo && agora - t.vivo > SEM_SINAL_MS) ST.mudou.add(m.nome);
-  Object.assign(t, { s: m.s, casa: m.casa, nome: txt(m.nome), oc: !!m.oc, um: n(m.um) || agora, vivo: agora, ms: n(m.ms) ?? t.ms });
+  Object.assign(t, { s: m.s, casa: m.casa, nome: txt(m.nome), oc: !!m.oc, um: n(m.um) || agora, vivo: agora, pausada: !!m.pausada, ms: n(m.ms) ?? t.ms });
   if (m.tipo === "vivo") { if (n(m.n) != null && m.n !== t.linhas.size) { ST.quer.add(m.a); pingar(); } avisar(); return; }
   for (const x of m.linhas || []) { const r = registro(x); if (r) t.linhas.set(txt(x[0]), r); }
   for (const k of m.fora || []) t.linhas.delete(txt(k));
@@ -43,7 +60,7 @@ function avisar() {
 }
 function pingar() {
   if (!ST.ola?.ligada) return;
-  window.postMessage({ tp: "casa-auto-ping", quer: ST.quer.size ? [...ST.quer] : null }, location.origin);
+  window.postMessage({ tp: "casa-auto-ping", quer: ST.quer.size ? [...ST.quer] : null, pausa: lerPausa() }, location.origin);
   ST.quer.clear();
 }
 // ativo() = aba Casa × Painel na frente (escondida não pede leitura nenhuma)
@@ -59,6 +76,7 @@ export function iniciarCasaAuto(aoMudar, ativo) {
       if (antes !== ST.ola.ligada) { ST.mudou.add("*"); avisar(); }
     } else if (e.data.tipo === "msg") { try { receber(JSON.parse(e.data.msg)); } catch { /* mensagem estranha */ } }
   });
+  addEventListener("storage", (e) => { if (e.key === CH_PAUSA) { for (const t of ST.abas.values()) ST.mudou.add(t.nome); avisar(); } });
   const oi = () => window.postMessage({ tp: "casa-auto-oi" }, location.origin);
   oi();
   setTimeout(oi, 2000); // a ponte pode entrar depois da página
@@ -98,6 +116,7 @@ export const abasAuto = () => [...ST.abas.values()];
 export function coletasAuto() {
   const jogos = new Map();
   for (const t of ST.abas.values()) {
+    if (pausado(t.nome)) continue;
     const ch = `${t.casa}|${t.nome}`, j = jogos.get(ch) || jogos.set(ch, { t, l: new Map() }).get(ch);
     for (const [k, v] of t.linhas) {
       const x = { ...v, vivo: t.vivo, oc: t.oc, um: t.um }, a = j.l.get(k);

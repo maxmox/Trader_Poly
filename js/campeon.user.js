@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Trader Poly — coletor de casas (Stake, Shuffle, Overtime)
 // @namespace    https://maxmox.github.io/Trader_Poly
-// @version      2.0
+// @version      2.1
 // @downloadURL  https://maxmox.github.io/Trader_Poly/js/campeon.user.js
 // @updateURL    https://maxmox.github.io/Trader_Poly/js/campeon.user.js
 // @description  Lê as props que JÁ ESTÃO NA TELA da Stake, Shuffle e Overtime e leva para a aba Casa × Painel. Na Stake, leitura automática (liga/desliga na aba).
@@ -34,9 +34,9 @@
 //   SUBSTITUI a anterior do mesmo jogador (antes a 4,5 velha ficava junto da 5,5 nova) e cada linha guarda a sua hora.
 // - Automática (só Stake, desligada por padrão): lê quando a página muda e manda SÓ o que mudou, pelo armazenamento do
 //   Tampermonkey (fica neste PC, nenhum servidor), para a aba Casa × Painel aberta. Só lê enquanto a aba estiver ouvindo
-//   (ping a cada 5 s). Ligada, não há caixa na página da casa.
+//   (ping a cada 5 s). Ligada, não há caixa na página da casa. v2.1: a aba pode pausar um jogo (a janela dele não é lida).
 (() => {
-  const SITE = "https://maxmox.github.io/Trader_Poly", VERSAO = "2.0";
+  const SITE = "https://maxmox.github.io/Trader_Poly", VERSAO = "2.1";
   const gm = typeof GM_setValue === "function" && typeof GM_getValue === "function" && typeof GM_addValueChangeListener === "function";
 
   // ---------- na aba Casa × Painel: ponte entre o armazenamento do Tampermonkey e a página ----------
@@ -49,7 +49,7 @@
     addEventListener("message", (e) => {
       if (e.origin !== location.origin || typeof e.data?.tp !== "string") return;
       if (e.data.tp === "casa-auto-oi") ola();
-      if (e.data.tp === "casa-auto-ping") GM_setValue("tp_ping", JSON.stringify({ t: Date.now(), r: Math.random(), quer: Array.isArray(e.data.quer) ? e.data.quer.slice(0, 40) : "nada" }));
+      if (e.data.tp === "casa-auto-ping") GM_setValue("tp_ping", JSON.stringify({ t: Date.now(), r: Math.random(), quer: Array.isArray(e.data.quer) ? e.data.quer.slice(0, 40) : "nada", pausa: e.data.pausa || null }));
       if (e.data.tp === "casa-auto-liga") { GM_setValue("auto_stake", !!e.data.v); ola(); }
     });
     ola();
@@ -203,8 +203,11 @@
     if (!AUTO) return { muda() {}, agora() {} };
     const id = Math.random().toString(36).slice(2, 10);
     let seq = 0, obs = null, timer = null, ultLeitura = 0, espaco = ESPACO_MS, primMut = 0, ultMut = Date.now(), ultPing = 0, nome = "", ant = new Map(), saiu = new Map();
+    // pausa pedida pela aba: "so" = lê só os jogos da lista; "menos" = lê todos menos os da lista
+    let pz = null, parada = false;
+    const pausada = () => !!pz && (pz.modo === "so") !== pz.l.includes(nome);
     const limpa = () => { ant = new Map(); saiu = new Map(); };
-    const envia = (o) => GM_setValue("tp_msg", JSON.stringify({ a: id, s: ++seq, casa: CASA, nome, t: Date.now(), oc: document.hidden, um: ultMut, n: ant.size, ...o }));
+    const envia = (o) => GM_setValue("tp_msg", JSON.stringify({ a: id, s: ++seq, casa: CASA, nome, t: Date.now(), oc: document.hidden, um: ultMut, n: ant.size, pausada: parada, ...o }));
     const arr = (k, v) => [k, v.est, v.jog, v.L, v.O, v.U, v.at, v.mudou, v.pri ? 1 : 0];
     function leitura(cheio) {
       clearTimeout(timer); timer = null;
@@ -213,6 +216,13 @@
       const jogo = JOGO();
       if (jogo !== nome) { if (nome) envia({ tipo: "fim" }); nome = jogo; limpa(); cheio = true; }
       if (!nome) return;
+      if (pausada()) { // não lê a página; só avisa uma vez (ou quando pedirem)
+        const avisa = !parada || cheio;
+        parada = true; limpa();
+        if (avisa) envia({ tipo: "cheio", linhas: [] });
+        return;
+      }
+      if (parada) { parada = false; limpa(); cheio = true; }
       const novo = new Map(), dif = [];
       for (const [est, jog, L, O, U, at] of LEITOR()) {
         const k = `${est}|${jog}`;
@@ -257,9 +267,10 @@
       try { p = JSON.parse(novo); } catch { /* ping estranho */ }
       if (Date.now() - ultPing > DORME_MS) limpa(); // estava dormindo: a hora das mudanças antigas não é conhecida
       ultPing = Date.now();
+      pz = p.pausa && Array.isArray(p.pausa.l) ? { modo: p.pausa.modo === "so" ? "so" : "menos", l: p.pausa.l.map(String) } : null;
       const cheio = Array.isArray(p.quer) && (p.quer.includes("todos") || p.quer.includes(id));
       const s0 = seq;
-      if (cheio || ultPing - ultLeitura > 2000 || JOGO() !== nome) leitura(cheio);
+      if (cheio || ultPing - ultLeitura > 2000 || JOGO() !== nome || pausada() !== parada) leitura(cheio);
       if (nome && seq === s0) envia({ tipo: "vivo" });
     });
     addEventListener("pagehide", () => { if (obs && nome) envia({ tipo: "fim" }); });

@@ -525,6 +525,12 @@ table.painel td.pmin b { font-size: 16px; }
 .campeon-tab tr.rg-forte td:first-child { box-shadow: inset 4px 0 0 var(--ouro); }
 .cv-regras { font-size: 12px; margin: 6px 0 0; }
 /* Casa × Painel (03/12/2026): uma cor só, quando a linha justa e o mercado concordam com EV positivo; fraca até 30 s, cheia depois */
+#cv-jogos { margin: 6px 0; }
+.cv-jg { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-size: 12px; }
+.cv-jg button { background: none; border: 0; padding: 2px 0; color: inherit; font: inherit; cursor: pointer; }
+.cv-jg .cv-so { color: var(--accent); font-size: 11px; margin-left: 4px; }
+.cv-jg.off { opacity: .55; border-style: dashed; }
+.cv-jg.mudo { border-color: var(--warn); }
 .campeon-tab tr.cv-conc { --evc: var(--good); }
 .campeon-tab tr.cv-conc-u { --evc: var(--bad); }
 .campeon-tab tr.cv-conc td { background: color-mix(in srgb, var(--evc) 10%, var(--panel)); }
