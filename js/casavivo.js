@@ -9,7 +9,7 @@ import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { NOMES, mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
 import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, AUTO, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, rotCtx, rotLado, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -360,6 +360,9 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
     const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`
       : hold ? `<div class="pc-ev espera" title="${esc(hold[1])}">⏸ ${hold[0]}</div>`
       : vivoJ && segura ? `<div class="pc-ev espera" title="${antesLance ? `Esta linha da casa foi capturada às ${hhmm(r.em)}, antes do último lance dele nesta estatística: é a linha de antes do lance (a casa já mexeu ou suspendeu). Sem EV: capture de novo (D).` : `Lance dele há ${ue} s nesta estatística: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`}">⏸ ${antesLance ? "captura antes do lance" : "espere"}</div>` : "";
+    // 04/12 (pedido do usuário): momento da rotação para o lado do sinal (EV ≥ 10% com a odd desta casa ou regra), como no Painel
+    const ladoS = rg?.lista?.length ? rg.lado : nivel ? (ladoO ? "O" : "U") : null;
+    const rotH = vivoJ && !segura && ag && ladoS ? rotLado(rotCtx(rotacaoInfo(r.j, rel, ag), rotacaoAgora(r.j, rel, ag)), ladoS, r.k, !!b?.starter) : "";
     const ch1 = `${r.j.aid}|${r.k}|${r.casa}`;
     const jg = rotulo || multiCasa ? `<small class="cv-sub">${[rotulo, multiCasa ? esc(CASAS[r.casa] || r.casa) : ""].filter(Boolean).join(" · ")}</small>` : "";
     return { k: ch1, w, fj: segura ? null : ladoPos(evO, evU), fm: segura ? null : ladoPos(mkVale?.evO, mkVale?.evU), html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? cacaChip(r.j, b, rel, r.k, { quadra: ag ? ag.quadra : null, mg: margem(r.j.time), rinfo: ag ? rotacaoInfo(r.j, rel, ag) : null, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
@@ -367,7 +370,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
       <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa, cbm)} <span class="muted">± ${num(ch.dp)}</span>${sinal}<small class="cv-dif" title="linha justa − linha da casa"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b> <span class="muted">vs casa</span></small></td>
-      <td class="n cv-ch">${segura ? "" : chanceHtml(ch, evO, evU)}${concTxt}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${suspeito && !segura ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
+      <td class="n cv-ch">${segura ? "" : chanceHtml(ch, evO, evU)}${concTxt}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${rotH}${suspeito && !segura ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
       <td class="n cv-mk">${mercadoHtml(segura && mk ? { ...mk, over: null } : mk, r)}<div class="cv-cal">${calibHtml(cb)}</div></td></tr>` };
   });
   return { itens, temRegra, fora };

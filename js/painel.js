@@ -286,6 +286,61 @@ export function rotacaoInfo(j, rel, agora) {
   return out;
 }
 const mmssR = (s) => { const x = Math.max(0, Math.round(s)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")}`; };
+// Momento da rotação × LADO da aposta (04/12/2026, pedido do usuário a partir do Syro: "as casas erram na rotação"; Over de
+// quem está no banco prestes a voltar, Under de quem está no fim do trecho em quadra; nba_pbp/syro/rotacao_regras.py →
+// padroes/rotacao_regras*.md). Reprodução em tempo real contra a FD (180 jogos 06–30/11, EV misto ≥ 6%, odd 30 s depois,
+// mesmos jogos das regras = otimista). Aparece só na célula que já tem sinal (EV ≥ 10% ou regra) e só quando o momento
+// importa. Volta/saída típica = rotacaoInfo (rotação regular, Q1–Q3). "Na mesa" = até 60 s de relógio da troca: só na TV.
+const ROT_N = {
+  volta: { pts: 0.19, reb: 0.13, ast: 0, tpm: 0.14, pra: 0.30, pr: 0.06, pa: 0.09, ra: 0.36 },
+  voltaTit: { pts: 0.27, reb: 0.20, tpm: 0.22, pra: 0.37 },
+  mesaO: { pts: 0.30, reb: 0.33, ast: 0.21, tpm: 0.24, pra: 0.21, pr: 0.28, pa: 0.57, ra: 0.43 },
+  sentouO: { pts: 0.20, reb: 0.09, ast: 0.14, tpm: 0.12, pra: 0.14, pr: 0.21, pa: 0.31, ra: 0.24 },
+  voltou: { pts: 0.19, reb: 0.23, ast: 0.22, tpm: 0.26, pra: 0.26, pr: 0.31, pa: 0.32, ra: 0.29 },
+  saiO: { pts: -0.22, reb: -0.05, ast: 0.03, tpm: 0.02, pra: -0.05, pr: -0.06, pa: -0.05, ra: 0.12 },
+  fimU: { pts: 0.11, reb: 0.11, ast: 0.19, tpm: 0.03, pra: 0.06, pr: 0.10, pa: 0.08, ra: 0.16 },
+  mesaU: { pts: 0.28, reb: 0.29, ast: 0.33, tpm: 0.12, pra: 0.29, pr: 0.28, pa: 0.32, ra: 0.36 },
+  quadraU: { pts: 0.05, reb: 0.08, ast: 0.09, tpm: 0.06, pra: 0, pr: 0, pa: 0.02, ra: 0.10 },
+  voltaU: { pts: -0.06, reb: 0.04, ast: -0.05, tpm: 0.03, pra: -0.25, pr: -0.09, pa: -0.07, ra: -0.08 },
+};
+const pctRot = (v) => (v == null ? "?" : Math.abs(v) < 0.025 ? "≈ 0" : `${v > 0 ? "+" : "−"}${Math.round(Math.abs(100 * v))}%`);
+// estado da rotação para o aviso: rotacaoInfo (quadra, dur em s, sai/volta típica) + passou da saída típica (rotacaoAgora)
+export const rotCtx = (ri, ra) => (ri && ri.quadra != null ? { quadra: !!ri.quadra, dur: ri.dur ?? 0, sai: ri.sai ?? null, volta: ri.volta ?? null, passou: ra?.tipo === "passou" } : null);
+export function rotLado(c, lado, k, tit = false) {
+  if (!c || !lado || ROT_N.volta[k] == null) return "";
+  const n = (t) => pctRot(ROT_N[t][k]);
+  let txt, cor, tip, forte = false;
+  if (lado === "O") {
+    if (!c.quadra) {
+      const vt = tit && ROT_N.voltaTit[k] != null ? ` (titular ${pctRot(ROT_N.voltaTit[k])})` : "";
+      if (c.volta != null && c.volta <= 90) {
+        txt = `🔄 volta ~${mmssR(c.volta)}`; cor = "var(--good)"; forte = ROT_N.volta[k] >= 0.10;
+        tip = `Over no banco perto da volta típica: ${n("volta")}${vt}; com ele na mesa ${n("mesaO")}; logo que senta ${n("sentouO")}. Na mesma ida ao banco, perto da volta rendeu +5 a +15 pp a mais: a casa baixa a linha no banco e sobe quando ele volta.`;
+      } else if (c.volta != null) {
+        txt = `⏳ volta ~${mmssR(c.volta)}`; cor = "var(--ink-3)";
+        tip = `Over no banco: melhor ~1 min antes da volta típica (${n("volta")}${vt}) ou com ele na mesa (${n("mesaO")}); logo que senta rendeu ${n("sentouO")}.`;
+      } else {
+        txt = "🪑 entrar na mesa"; cor = "var(--ink-3)";
+        tip = `Over no banco sem volta típica (rotação irregular ou Q4): entrar quando ele for à mesa (${n("mesaO")}); logo que senta rendeu ${n("sentouO")}.`;
+      }
+    } else if (c.dur < 120) {
+      txt = "🔄 acabou de voltar"; cor = "var(--good)"; forte = true;
+      tip = `Over com EV logo depois de ele entrar (< 2 min): ${n("voltou")}, o melhor momento em quadra.`;
+    } else if (c.passou || (c.sai != null && c.sai <= 90)) {
+      txt = "⚠ perto de sentar"; cor = "var(--warn)";
+      tip = `Perto da saída típica dele. Se o substituto for à mesa, não entre no Over (${n("saiO")} com o substituto na mesa): espere ele voltar.`;
+    } else return "";
+  } else if (c.quadra) {
+    if (!(c.passou || (c.sai != null && c.sai <= 90 && c.dur >= 180))) return "";
+    txt = "🔻 fim do trecho"; cor = "var(--bad)"; forte = ROT_N.fimU[k] >= 0.10;
+    tip = `Under no fim do trecho em quadra: ${n("fimU")} (qualquer momento em quadra ${n("quadraU")}); com o substituto na mesa ${n("mesaU")}. A casa ainda conta com ele em quadra.`;
+  } else if (c.volta != null && c.volta <= 90) {
+    txt = "⚠ vai voltar"; cor = "var(--warn)";
+    tip = `Volta típica em ~${mmssR(c.volta)}: evitar o Under. Com ele na mesa o Under rendeu ${n("voltaU")} (só pelo preço, −12% a −25%): a casa sobe a linha quando ele volta.`;
+  } else return "";
+  tip += "\n\nTeste de 04/12 (rotacao_regras.py): reprodução em tempo real contra a FD, 180 jogos de 06–30/11, EV misto ≥ 6%, odd da FD 30 s depois. São os jogos em que as regras foram achadas: otimista (espere 1/3–1/2). \"Na mesa\" = até 60 s da troca: só vendo a TV.";
+  return `<div class="rot-lado${forte ? " forte" : ""}" style="--rc:${cor}" title="${esc(tip)}">${txt}</div>`;
+}
 export function rotacaoChip(r) {
   if (!r) return "";
   const [txt, cor, tip] = r.tipo === "prestes" ? [`⏱ sai em ~${mmssR(r.s)}`, "var(--warn)", `saída típica dele neste trecho em ~${mmssR(r.s)}; em rotações assim ${r.chance}% sentam nos 2,5 min seguintes`]
@@ -1222,7 +1277,7 @@ export function esperaTxt(w) {
         : `A ${c} não muda esta linha há ${w.idade} s (ao vivo ela mexe a cada ~9 s): provavelmente suspensa. Sem EV até voltar a mexer.`;
 }
 const esperaCel = (w) => `<div class="pc-mk espera" title="${esc(esperaTxt(w))}">⏸ ${CASAS_MERCADO[w.casa] || ""} ${w.motivo === "velha" || w.motivo === "lance" ? "atualizando" : "suspensa"}</div>`;
-function mkCel(aid, k, justa, e = null) {
+function mkCel(aid, k, justa, e = null, rc = null) {
   const pj = PAINEL.mkOn ? PAINEL.mkJ?.j?.[aid] : null;
   if (PAINEL.mkOn && e?.mkEspera && !e.mk) return esperaCel(e.mkEspera);
   const f = PAINEL.mkOn ? evFD(e) : null;
@@ -1238,7 +1293,9 @@ function mkCel(aid, k, justa, e = null) {
     return `<div class="pc-mk" title="${esc(tit)}"><span>${CASAS_MERCADO[m.casa]} ${num(m.L)}</span> <small><span>O ${num(m.O, 2)}</span> <span>U ${num(m.U, 2)}</span></small></div>`
       + (f.nivel ? `<div class="pc-ev n${f.nivel}${f.lado === "U" ? " nv" : ""}" style="--evc:${cor}" title="${esc(tit)}"><span>${f.nivel === 3 ? "★ " : ""}${evTxt}</span>${f.ev >= 0.30 ? " ⚠" : ""}</div>`
         : !f.pega && f.ev >= 0.10 ? `<div class="pc-ev espera" title="${esc(tit)}">⏳ ${evTxt}</div>` : "")
-      + regraBadge(m.rg);
+      + regraBadge(m.rg)
+      // 04/12: momento da rotação para o lado do sinal (só com sinal na célula: EV ≥ 10% ou regra no mesmo lado)
+      + (rc && f.pega && (f.nivel || (m.rg?.lista?.length && m.rg.lado === f.lado)) ? rotLado(rc, f.lado, k, rc.tit) : "");
   }
   if (!pj) return "";
   const ls = Object.keys(CASAS_MERCADO).map((c) => [c, semMargemLinha(pj[c]?.[k])]).filter(([, s]) => s);
@@ -1345,7 +1402,7 @@ export function justaB(e) {
   const t = `Linha justa mista: nossa ${num(e.nossa)} com a ${CASAS_MERCADO[m.casa]} ${num(m.L)} (Over ${Math.round(100 * m.pc)}% sem margem). Na linha ${num(m.L)}: nossa ${Math.round(100 * m.pn)}%, ${CASAS_MERCADO[m.casa]} ${Math.round(100 * m.pc)}% → mista ${Math.round(100 * m.p)}% (peso da nossa ${num(Math.max(0, m.w), 2)}).`;
   return `<b class="pc-mista" title="${esc(t)}">${num(e.justa)}</b>`;
 }
-function celula(e, ins, aid, k, sit = null) {
+function celula(e, ins, aid, k, sit = null, rc = null) {
   const alvo = `data-aid="${aid}" data-k="${k}" title="clique para registrar uma entrada"`;
   if (e.deveria == null) return `<td class="pc" ${alvo}><b class="pc-feito">${e.feito}</b></td>`;
   const insH = ins ? `<div class="pc-ins" style="color:${ins.z > 0 ? COR_O : COR_U}" title="${esc(insTxt(ins))}">${ins.z > 0 ? "↑" : "↓"} ${ins.u > 0 ? "+" : "−"}${num(Math.abs(ins.u))}${Math.abs(ins.z) >= 0.15 ? " ●" : ""}</div>` : "";
@@ -1361,7 +1418,7 @@ function celula(e, ins, aid, k, sit = null) {
   return `<td class="pc${forte ? " forte" : ""}${evCls}" style="--cor:${cor}${evf?.nivel ? `;--evc:${evf.lado === "O" ? "var(--good)" : "var(--bad)"}` : ""}" ${alvo}>
     <div class="pc-top"><b class="pc-feito" style="color:${r == null ? "var(--ink)" : cor}">${e.feito}</b><span class="pc-dev">/ ${num(e.deveria)}</span></div>
     <div class="pbar" title="feito ÷ deveria: ${r == null ? "–" : num(r, 2)}"><i style="width:${larg}%;background:${cor}"></i><em></em></div>
-    <div class="pc-fim">${seta}${justaB(e)}${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa, e)}${insH}</td>`;
+    <div class="pc-fim">${seta}${justaB(e)}${calJogHtml(aid, k, PAINEL.gid, sit)} <small title="${e.fonte === "DK" ? "linha da DraftKings antes do jogo" : "sem linha: projeção do Edgely"}">${e.fonte === "DK" ? "pré" : "proj"} ${num(e.pre)}</small></div>${mkCel(aid, k, e.justa, e, rc)}${insH}</td>`;
 }
 
 // minutos de um quarto: real / esperado antes do jogo; quarto encerrado com 2+ min de diferença ganha cor; o atual tem borda
@@ -1383,6 +1440,8 @@ function tabelaTime(sigla, linhas, semBase, rel) {
   const pr = rel.p > 4;
   const corpo = linhas.map((p) => {
     const { j, b, x, quadra, mq, ins, cmin, mg } = p;
+    const rc = rel.fim ? null : rotCtx(p.rinfo, p.rot);
+    if (rc) rc.tit = !!b?.starter;
     const sit = quadra == null || rel.fim ? null : { q: quadra ? 1 : 0, p: sitPlacar(mg), t: rel.t }; // calibração dele no momento atual
     const notaMin = cmin ? `<small style="color:${COR_O}" title="${esc(`quente em pontos (${cmin.faixa}) com o time ${cmin.est}: o técnico costuma deixar em quadra; ${b?.starter ? "titular" : "reserva"} nessa situação joga em média ${num(cmin.min)} min a mais que os companheiros (mesmo sinal em 3 testes)`)}">+${num(cmin.min)} min (quente, time ${cmin.est})</small>` : "";
     const pf = b?.pf ?? 0;
@@ -1394,7 +1453,7 @@ function tabelaTime(sigla, linhas, semBase, rel) {
     return `<tr${cm?.n === 2 ? ' class="min-incerto"' : ""}><td class="pj"><span class="pj-nome">${dot}<b>${esc(j.nome)}</b>${seloMin(j, rel)}</span><span class="pj-sub"><small style="color:${pfCor}">${b ? `${pf} falta${pf === 1 ? "" : "s"}` : "não entrou"}</small>${chipsJogador(p, rel)}</span>${mupHtml(j)}</td>
       <td class="pmin"><b style="color:${minCor}">${b ? b.min : 0}</b><small>de ~${num(x.minAgora, 0)} · fim ~${num((b?.min || 0) + x.minResto, 0)}${cm && !rel.fim ? ` ± ${num(cm.sdResto, 0)}` : ""}</small>${notaMin}</td>
       ${[1, 2, 3, 4].map((q) => celQuarto(mq?.[q - 1], x.espQ[q - 1], q, rel)).join("")}${pr ? `<td class="pq0"><b>${num((mq || []).slice(4).reduce((a, c) => a + c, 0))}</b></td>` : ""}
-      ${ESTATS.map(([k]) => celula(x.est[k], ins?.[k], j.aid, k, sit)).join("")}</tr>`;
+      ${ESTATS.map(([k]) => celula(x.est[k], ins?.[k], j.aid, k, sit, rc)).join("")}</tr>`;
   }).join("");
   const extra = semBase.length ? `<p class="hint" style="margin:6px 0 0">Sem projeção na análise do dia: ${semBase.map((b) => `${esc(b.nome)} ${b.min} min, ${b.pts} pts, ${b.reb} reb, ${b.ast} ast`).join(" · ")}</p>` : "";
   return `<h3 class="ptime">${esc(sigla)}</h3><div class="tbl-wrap"><table class="painel"><thead><tr><th>Jogador</th><th>Min</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th>${pr ? "<th>Pr</th>" : ""}${ESTATS.map(([, n]) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${corpo}</tbody></table></div>${extra}`;
@@ -1718,6 +1777,9 @@ function jogoHtml(g, s) {
 const AL = { data: null, msgs: [], anunc: {}, ativos: {}, vistos: {}, sums: {}, calc: {}, buscando: new Set(), som: true, soOver: false, ac: null };
 try { AL.som = localStorage.getItem("traderpoly.alertas.som") !== "0"; AL.soOver = localStorage.getItem("traderpoly.alertas.over") === "1"; } catch { /* sem armazenamento */ }
 const AL_REANUNCIA = 180e3, AL_MAX = 60, AL_LINHAS = 6;
+// 04/12/2026 (pedido do usuário: "desliga aqueles alertas de sinais do Painel, não tem funcionado"): coluna e badge fora e
+// sem buscar o summary dos outros jogos (menos chamadas à ESPN). O código fica para voltar com ALERTAS_ON = true.
+const ALERTAS_ON = false;
 const AL_NOME_K = { pts: "PTS", reb: "REB", ast: "AST", tpm: "3PM", pra: "PRA", pr: "P+R", pa: "P+A", ra: "R+A" };
 function alCarregar(data) {
   if (AL.data === data) return;
@@ -1852,6 +1914,7 @@ async function alDepois() {
 function alVisivel(it) { return !AL.soOver || it.lado === "O"; }
 // jogadores com gatilho aceso no jogo (o número no botão do jogo)
 function alBadge(gid) {
+  if (!ALERTAS_ON) return "";
   const at = Object.values(AL.ativos).filter((a) => a.g === gid && a.nivel && alVisivel(a));
   const n = new Set(at.map((a) => a.aid)).size;
   if (!n) return `<span class="al-n" data-alg="${gid}"></span>`;
@@ -2048,7 +2111,7 @@ function defesaHtml(g) {
     <p class="hint">Por jogo (ou %), quanto acima/abaixo da média da liga e posição entre os 30 (1º = o que mais cede). Cor sempre no sentido da estatística: <span style="color:var(--good)">verde</span> = 1º a 10º (a favor do Over), <span style="color:var(--bad)">vermelho</span> = 21º a 30º (a favor do Under); o resumo de cima lista só os 5 das pontas (fora as perdas e o ritmo). Perdas de bola do adversário em verde = Over em perdas dele; ritmo em verde = mais posses, Over em tudo. Lance a lance da ESPN: catch-and-shoot ≈ arremesso "Jump Shot", pull-up = "Pullup/Step Back", perto da cesta = menos de 10 pés. Rebote ofensivo cedido = % dos erros do adversário que ele pega de volta; rebote defensivo cedido = % dos erros deste time que o adversário pega. As notas em cinza vêm dos prints (pick-and-roll, marcação individual, transição: o lance a lance não mede). Consulta: não entra na linha justa.</p></details>`;
 }
 
-const LEGENDA = () => `<details class="como-ler" data-k="como-ler"${aberto("como-ler")}><summary class="muted">Como ler o Painel</summary><p class="hint">Em cada estatística: <b>feito</b> / <b>deveria</b> (ritmo normal dele × minutos que já jogou) e a barra do ritmo (meio = no ritmo; <span style="color:var(--sig-o)">azul</span> = 15%+ acima, <span style="color:var(--sig-u)">laranja</span> = 15%+ abaixo; borda = 40%+). Embaixo: <b>linha justa</b> estimada para o fim × linha da DraftKings antes do jogo (<i>proj</i> = sem linha, projeção do Edgely). Linha justa = feito + ritmo × minutos que faltam; ritmo = normal dele (linha da DK ÷ minutos esperados) misturado com o de hoje (peso de hoje = min ÷ (min + K), K 100 em pontos e 60 no resto); minutos que faltam = pela rotação dele: nos 10 jogos anteriores em que, neste mesmo momento, ele estava no mesmo lugar (em quadra, ou no banco há pelo menos o mesmo tempo), quanto jogou depois; enquanto ele não volta do banco a linha vai caindo, se volta antes do normal sobe (sem jogos parecidos: o esperado dos quartos que faltam, com ajuste por ter jogado a mais ou a menos até aqui), e, por cima, fatores calibrados em ~1.400 jogos para minutos e ritmo conforme o momento, o placar projetado do time (placar + handicap pelo tempo que falta) e o papel dele: titular pesado perdendo/ganhando por 21+ no Q4 joga ~0,4–0,6 do previsto, parelho no fim ~1,3; assistências e cestas de 3 rendem menos que a linha, e o PRA é a soma das três. Minutos: jogou / esperado até agora · fim previsto; Q1–Q4 = minutos reais no quarto / esperados antes do jogo (total da nossa projeção de minutos — últimos jogos no time, quem está fora hoje, 240 min por time — repartido pela rotação dele nos últimos 10 jogos; quarto encerrado com 2+ min de diferença em cor; o quarto em andamento tem borda; os que faltam mostram só o esperado). Os minutos que faltam usam esses quartos. <b>Rotação agora</b> (Q1–Q3, só rotação regular — saídas nos jogos parecidos variando até 3 min; medido em 420 mil momentos de 2025-27): <i>⏱ sai em ~X</i> = saída típica em até 2 min (senta nos 2,5 min seguintes em 67–81%, contra 33% em qualquer momento); <i>⚠ +X além do normal</i> = passou 1–4 min da saída típica (67–78%); <i>🪑 sentou há X · volta ~Y</i> = acabou de sentar. A linha da casa costuma cair em salto quando ele senta (e mais ainda se o placar abre junto). <b>Selo ao lado do nome</b> (min ✓ / ~ / ?): confiança nos minutos previstos (σ dos minutos ÷ previsto, medido em ~49 mil jogadores-jogo: variação dele nos últimos 10, fontes que discordam, sem linha na DK, reserva); passe o mouse para ver o motivo e o risco; "fim ~X ± Y" = minutos no fim com a incerteza do que falta. Compare a linha justa com a linha ao vivo da casa. <b>FD ao vivo</b> (30/11): embaixo da justa, a linha da FanDuel (senão a DK) com as odds de Over e Under; a justa sublinhada é a <i>mista</i> (nossa + FD). O fundo da célula é o <b>EV real</b> (chance pela justa mista contra a odd da FD, com margem): claro = 10%+, médio = 15%+, forte com ★ = 20%+ (verde = Over; vermelho tracejado = Under, que não se confirmou no teste contra a FD); ⏳ = o lance dele foi há 30 s ou menos ou a FD não mudou o preço depois dele — a casa segura a aposta, espere. <b>Regras refinadas</b> (30/11): <i>📐 regra +X%</i> = a situação cumpre uma regra que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos, aposta na odd da FD 30 s depois, EV ≥ 6%); <i>🔥</i> e faixa dourada = ROI acima de 27% ou rebotes Over com a <b>calibração dele concordando</b> (o ±X pp ao lado da justa ≥ +3 pp: +20% no teste, +26% quando forte); <i>⚠ cal −Xpp</i> = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (a nossa justa costuma ficar alta para ele: no teste esses Over renderam ~0) — fica sem destaque especial. As regras <b>se sobrepõem</b> (a mesma aposta costuma cumprir várias, ex.: "Q3–Q4 + titular em quadra" e "só no Q4"): os ROIs não se somam — vale o da mais forte; "+1 sobreposta" avisa quando há outra. Passe o mouse para ver cada regra com o ROI, o número de apostas e as duas metades. <b>±X pp ao lado da justa</b> (24/11): calibração dele nesta temporada nessa estatística = Over real × Over esperado pelo modelo contra a nossa justa, no jogo todo (4+ jogos; verde = a justa dele costuma ficar baixa, vermelho = alta, apagado = dentro do acaso); só informa, não muda a justa. Estimativa simples, não calibrada contra linhas ao vivo. Atualiza a cada 10 s com a aba aberta (abas escondidas não buscam; as odds da FD/DK são divididas entre as abas abertas).</p>
+const LEGENDA = () => `<details class="como-ler" data-k="como-ler"${aberto("como-ler")}><summary class="muted">Como ler o Painel</summary><p class="hint">Em cada estatística: <b>feito</b> / <b>deveria</b> (ritmo normal dele × minutos que já jogou) e a barra do ritmo (meio = no ritmo; <span style="color:var(--sig-o)">azul</span> = 15%+ acima, <span style="color:var(--sig-u)">laranja</span> = 15%+ abaixo; borda = 40%+). Embaixo: <b>linha justa</b> estimada para o fim × linha da DraftKings antes do jogo (<i>proj</i> = sem linha, projeção do Edgely). Linha justa = feito + ritmo × minutos que faltam; ritmo = normal dele (linha da DK ÷ minutos esperados) misturado com o de hoje (peso de hoje = min ÷ (min + K), K 100 em pontos e 60 no resto); minutos que faltam = pela rotação dele: nos 10 jogos anteriores em que, neste mesmo momento, ele estava no mesmo lugar (em quadra, ou no banco há pelo menos o mesmo tempo), quanto jogou depois; enquanto ele não volta do banco a linha vai caindo, se volta antes do normal sobe (sem jogos parecidos: o esperado dos quartos que faltam, com ajuste por ter jogado a mais ou a menos até aqui), e, por cima, fatores calibrados em ~1.400 jogos para minutos e ritmo conforme o momento, o placar projetado do time (placar + handicap pelo tempo que falta) e o papel dele: titular pesado perdendo/ganhando por 21+ no Q4 joga ~0,4–0,6 do previsto, parelho no fim ~1,3; assistências e cestas de 3 rendem menos que a linha, e o PRA é a soma das três. Minutos: jogou / esperado até agora · fim previsto; Q1–Q4 = minutos reais no quarto / esperados antes do jogo (total da nossa projeção de minutos — últimos jogos no time, quem está fora hoje, 240 min por time — repartido pela rotação dele nos últimos 10 jogos; quarto encerrado com 2+ min de diferença em cor; o quarto em andamento tem borda; os que faltam mostram só o esperado). Os minutos que faltam usam esses quartos. <b>Rotação agora</b> (Q1–Q3, só rotação regular — saídas nos jogos parecidos variando até 3 min; medido em 420 mil momentos de 2025-27): <i>⏱ sai em ~X</i> = saída típica em até 2 min (senta nos 2,5 min seguintes em 67–81%, contra 33% em qualquer momento); <i>⚠ +X além do normal</i> = passou 1–4 min da saída típica (67–78%); <i>🪑 sentou há X · volta ~Y</i> = acabou de sentar. A linha da casa costuma cair em salto quando ele senta (e mais ainda se o placar abre junto). <b>Selo ao lado do nome</b> (min ✓ / ~ / ?): confiança nos minutos previstos (σ dos minutos ÷ previsto, medido em ~49 mil jogadores-jogo: variação dele nos últimos 10, fontes que discordam, sem linha na DK, reserva); passe o mouse para ver o motivo e o risco; "fim ~X ± Y" = minutos no fim com a incerteza do que falta. Compare a linha justa com a linha ao vivo da casa. <b>FD ao vivo</b> (30/11): embaixo da justa, a linha da FanDuel (senão a DK) com as odds de Over e Under; a justa sublinhada é a <i>mista</i> (nossa + FD). O fundo da célula é o <b>EV real</b> (chance pela justa mista contra a odd da FD, com margem): claro = 10%+, médio = 15%+, forte com ★ = 20%+ (verde = Over; vermelho tracejado = Under, que não se confirmou no teste contra a FD); ⏳ = o lance dele foi há 30 s ou menos ou a FD não mudou o preço depois dele — a casa segura a aposta, espere. <b>Regras refinadas</b> (30/11): <i>📐 regra +X%</i> = a situação cumpre uma regra que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos, aposta na odd da FD 30 s depois, EV ≥ 6%); <i>🔥</i> e faixa dourada = ROI acima de 27% ou rebotes Over com a <b>calibração dele concordando</b> (o ±X pp ao lado da justa ≥ +3 pp: +20% no teste, +26% quando forte); <i>⚠ cal −Xpp</i> = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (a nossa justa costuma ficar alta para ele: no teste esses Over renderam ~0) — fica sem destaque especial. As regras <b>se sobrepõem</b> (a mesma aposta costuma cumprir várias, ex.: "Q3–Q4 + titular em quadra" e "só no Q4"): os ROIs não se somam — vale o da mais forte; "+1 sobreposta" avisa quando há outra. Passe o mouse para ver cada regra com o ROI, o número de apostas e as duas metades. <b>±X pp ao lado da justa</b> (24/11): calibração dele nesta temporada nessa estatística = Over real × Over esperado pelo modelo contra a nossa justa, no jogo todo (4+ jogos; verde = a justa dele costuma ficar baixa, vermelho = alta, apagado = dentro do acaso); só informa, não muda a justa. <b>Rotação</b> (só na célula com sinal): Over → 🔄 volta ~X (no banco, perto da volta típica) / ⏳ volta ~X (esperar) / 🔄 acabou de voltar / ⚠ perto de sentar (se o substituto for à mesa, não entre); Under → 🔻 fim do trecho / ⚠ vai voltar (evitar). Passe o mouse para os números do teste. Estimativa simples, não calibrada contra linhas ao vivo. Atualiza a cada 10 s com a aba aberta (abas escondidas não buscam; as odds da FD/DK são divididas entre as abas abertas).</p>
 <p class="hint"><b>Chance agora</b> (blowout = o time tira os titulares com 1:30+ faltando; clutch apertado = titulares até o fim e placar até 6 a 2:00): tabela da liga por minuto × placar em 2.448 jogos, com o placar projetado pelo handicap do dia e o fator do técnico (2025-26 + 2026-27, encolhido). <b>Linha justa calibrada</b> (11/11): além da rotação e do placar, entram fatores medidos em ~1.400 jogos com linha e conferidos fora da amostra: estrela nº 1/nº 2 conforme o placar (no parelho rende mais desde o Q3), faltas (por grande/outro, quarto e nº de faltas), formato individual de pontos (232 jogadores com 80+ jogos), começo dele (feito ÷ deveria) × momento × placar e, em pontos e cestas de 3, quente com o time frio. Os antigos insights ↑/↓ e os sinais com alvo foram desligados: o que deles se sustentou já está dentro da linha justa. Compare a justa com a linha ao vivo da casa (aba Casa × Painel).</p></details>`;
 
 // a análise do dia mudou no site (padroes.js confere a cada 2 min): baixa as tabelas de novo junto
@@ -2126,10 +2189,10 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     PAINEL.rail = "";
     const mv = await mercadoVivo().catch(() => null);
     PAINEL.mkJ = linhasDoJogo(mv, g); // sempre: a justa mista usa (o botão só mostra a linha)
-    alertasTodos(dia, espn, mv, g, sumG); // alertas da FD de todos os jogos (os outros chegam em segundo plano)
+    if (ALERTAS_ON) alertasTodos(dia, espn, mv, g, sumG); // alertas da FD de todos os jogos (desligados em 04/12)
     const corpo = jogoHtml(g, sumG);
     const rolagem = vivo.querySelector(".pn-esq")?.scrollTop || 0; // a coluna é refeita a cada 10 s: mantém onde estava
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small><div class="al-wrap">${alFeedHtml()}</div>${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details></div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
     const esq = vivo.querySelector(".pn-esq");
     if (esq) esq.scrollTop = rolagem;
     ligarDetalhes(vivo);
