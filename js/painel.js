@@ -1248,6 +1248,32 @@ export function calRegra(aid, k, gid, quadra, mg, t) {
 const AVISO_CAL = { reb: "+0,3%", ast: "+8%", pra: "−1%" };
 // ritmo como no teste: feito ÷ (linha pré-jogo × minutos jogados ÷ previstos), só com 6+ min jogados
 export const ritmoRegra = (feito, pre, jog, me) => (jog >= 6 && me > 0 && pre > 0 ? feito / ((pre * jog) / me) : null);
+// RITMO × ESPAÇO NA ROTAÇÃO (04/12/2026, tese do usuário: "o ritmo dá minutos a mais a quem tem espaço na rotação — o
+// reserva que joga 15 acerta três de 3 e joga 18; o titular que o técnico já usa no máximo joga isso bem ou mal").
+// nba_pbp/ritmo_espaco.py: quente × frio = titular < 32 min +2 a +3 min além do normal contra +1; reservas ~+1 a +1,6;
+// titular 32+ ≈ 0. ritmo_fd.py (reprodução em tempo real contra a FD, odd 30 s depois, acesa 30 s): Over EV ≥ 6% com
+// ritmo ≥ 1 e ESPAÇO (não é titular com 32+ min previstos) × ritmo < 1; 06–30/11 (180 jogos, os das regras = otimista) e
+// jogos novos 30/11–03/12 (29). No teto (titular 32+) o ritmo ≥ 1 deu +12% e depois −22%: fora. Sem Jev: conta simples.
+const ESP_N = {
+  pts: { roi: 0.227, n: 337, m: [0.17, 0.28], frio: 0.002, nv: [0.037, -0.076] },
+  reb: { roi: 0.122, n: 351, m: [0.16, 0.08], frio: 0.029, nv: [0.139, 0.136] },
+  ast: { roi: 0.137, n: 235, m: [0.07, 0.20], frio: 0.083, nv: [0.30, 0.24], fraco: true },
+};
+// s = {k, evO, evU, ritmo, tit, me, pega} → {k, ritmo} ou null
+export function espacoFD(s) {
+  if (!s || !ESP_N[s.k] || s.pega === false || !(s.evO >= 0.06) || (s.evU ?? -9) > s.evO) return null;
+  if (!(s.ritmo >= 1) || (s.tit && s.me >= 32)) return null;
+  return { k: s.k, ritmo: s.ritmo, tit: !!s.tit, me: s.me };
+}
+export function espacoBadge(es) {
+  if (!es) return "";
+  const n = ESP_N[es.k], p = (v) => `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * v))}%`;
+  const tip = `Ritmo ${num(es.ritmo, 2)} (≥ 1) e espaço na rotação: ${es.tit ? `titular com ${num(es.me, 0)} min previstos (abaixo de 32)` : "reserva"}. Quem está quente e ainda não joga no teto costuma ganhar minutos além do normal (titular < 32 min: +2 a +3 min contra +1 do frio; reserva: ~+1 a +1,6); titular com 32+ min já joga o máximo, bem ou mal.`
+    + `\n\nOver com EV ≥ 6% assim (reprodução em tempo real contra a FD, odd 30 s depois): ${p(n.roi)} em ${n.n} apostas (até 17/11 ${p(n.m[0])}, depois ${p(n.m[1])}) contra ${p(n.frio)} com ritmo < 1; jogos novos 30/11–03/12: ${p(n.nv[0])} × ${p(n.nv[1])}.`
+    + (n.fraco ? "\nIndicador FRACO em assistências: o intervalo de confiança cruza o zero." : "")
+    + "\n\nJogos em que a tese foi testada (06–30/11) = otimista; os 29 jogos novos ainda são poucos. Conta simples, sem Jev.";
+  return `<div class="rit-esp${n.fraco ? " fraco" : ""}" title="${esc(tip)}">⤴ ritmo ${num(es.ritmo, 1)} · espaço${n.fraco ? " (fraco)" : ""}</div>`;
+}
 // regras que valem para uma linha: s = {k, evO, evU, O, U, t, quadra, tit, feito, L, ritmo, rpts, me, pega, casa}
 // s.chave (jogador|estatística|casa) e s.vivo (false no simulador) ligam a espera de FIRME_S s
 export function regrasFD(s) {
@@ -1317,6 +1343,7 @@ function mkCel(aid, k, justa, e = null, rc = null) {
       + (f.nivel ? `<div class="pc-ev n${f.nivel}${f.lado === "U" ? " nv" : ""}" style="--evc:${cor}" title="${esc(tit)}"><span>${f.nivel === 3 ? "★ " : ""}${evTxt}</span>${f.ev >= 0.30 ? " ⚠" : ""}</div>`
         : !f.pega && f.ev >= 0.10 ? `<div class="pc-ev espera" title="${esc(tit)}">⏳ ${evTxt}</div>` : "")
       + regraBadge(m.rg)
+      + (f.pega ? espacoBadge(m.esp) : "")
       // 04/12: momento da rotação para o lado do sinal (só com sinal na célula: EV ≥ 10% ou regra no mesmo lado)
       + (rc && f.pega && (f.nivel || (m.rg?.lista?.length && m.rg.lado === f.lado)) ? rotLado(rc, f.lado, k, rc.tit) : "");
   }
@@ -1607,10 +1634,12 @@ export function misturarEst(tab, x, j, b, rel, ag, mg, fonte, ult, agoraMs, sim 
     // regras refinadas (30/11): a situação dele agora, com as mesmas definições do teste
     if (r.evO != null) {
       const me = x.minEsp || minEspDe(j), jog = ag.jogou ?? b.min ?? 0;
+      const ritmo = ritmoRegra(e.feito, j.linhas?.[MK_PRE[k]]?.l, jog, me), pega = !lm.velha && !(lm.ue != null && lm.ue <= 30);
       r.rg = regrasFD({ k, evO: r.evO, evU: r.evU, O: lm.O, U: lm.U, t: rel.t, quadra: !!ag.quadra, tit: !!b.starter, feito: e.feito, L: lm.L, me,
-        ritmo: ritmoRegra(e.feito, j.linhas?.[MK_PRE[k]]?.l, jog, me), rpts: ritmoRegra(x.est.pts?.feito ?? 0, j.linhas?.points?.l, jog, me),
-        pega: !lm.velha && !(lm.ue != null && lm.ue <= 30), casa: lm.casa, ...calRegra(j.aid, k, PAINEL.gid, !!ag.quadra, mg, rel.t),
+        ritmo, rpts: ritmoRegra(x.est.pts?.feito ?? 0, j.linhas?.points?.l, jog, me),
+        pega, casa: lm.casa, ...calRegra(j.aid, k, PAINEL.gid, !!ag.quadra, mg, rel.t),
         chave: `${j.aid}|${k}|${lm.casa}`, vivo: !sim, agora: agoraMs });
+      if (rel.t > 0 && rel.t < 2880) r.esp = espacoFD({ k, evO: r.evO, evU: r.evU, ritmo, tit: !!b.starter, me, pega });
     }
     e.nossa = e.justa; e.justa = r.justa; e.mk = r;
   }

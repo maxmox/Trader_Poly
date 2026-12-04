@@ -9,7 +9,7 @@ import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { NOMES, mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
 import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, AUTO, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, rotCtx, rotLado, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, rotCtx, rotLado, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, espacoFD, espacoBadge, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -349,6 +349,9 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
       ritmo: Number.isFinite(preK) ? ritmoRegra(feito, preK, jog, me) : null, rpts: ritmoRegra(xx?.est?.pts?.feito ?? 0, r.j.linhas?.points?.l, jog, me), pega: !segura, ...calRegra(r.j.aid, r.k, g.id, !!ag.quadra, margem(r.j.time), rel.t),
       chave: `${r.j.aid}|${r.k}|casa:${r.casa}`, vivo: true }) : null;
     if (rg?.lista.length) temRegra = true;
+    // 04/12 (tese do usuário): ritmo ≥ 1 com espaço na rotação, Over com EV ≥ 6% na odd desta casa (pontos, rebotes; assistências fraco)
+    const espH = vivoJ && !segura && ag && r.ks.length === 1 && r.O && r.U && rel.t > 0 && rel.t < 2880 && Number.isFinite(preK)
+      ? espacoBadge(espacoFD({ k: r.k, evO, evU, ritmo: ritmoRegra(feito, preK, jog, me), tit: !!b?.starter, me })) : "";
     // mercado que conta para concordar: ao menos uma casa que já mexeu depois do último lance dele
     const mkVale = mk?.livros?.some((l) => l.cn && (!vivoJ || !uMs || !l.sm.t || l.sm.t >= uMs)) ? mk : null;
     const lc = segura ? null : ladoConcorda(evO, evU, mkVale);
@@ -370,7 +373,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
       <td class="n">${justaTxt(r, est.get(r.j.aid)?.x, justa, cbm)} <span class="muted">± ${num(ch.dp)}</span>${sinal}<small class="cv-dif" title="linha justa − linha da casa"><b style="color:${cor}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b> <span class="muted">vs casa</span></small></td>
-      <td class="n cv-ch">${segura ? "" : chanceHtml(ch, evO, evU)}${concTxt}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${rotH}${suspeito && !segura ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
+      <td class="n cv-ch">${segura ? "" : chanceHtml(ch, evO, evU)}${concTxt}${evBadge}${regraBadge(rg, CASAS[r.casa] || "casa")}${espH}${rotH}${suspeito && !segura ? `<small class="cv-aviso" title="Com a linha ao vivo da casa, EV tão alto quase sempre é algo que o modelo não sabe (rotação, lesão, papel). Nas apostas de 10–11/11 o Painel dava 70% de chance em média e acertou 37%.">⚠ EV alto: confira rotação/notícia</small>` : ""}</td>
       <td class="n cv-mk">${mercadoHtml(segura && mk ? { ...mk, over: null } : mk, r)}<div class="cv-cal">${calibHtml(cb)}</div></td></tr>` };
   });
   return { itens, temRegra, fora };

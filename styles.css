@@ -857,3 +857,5 @@ button.prim:hover { color: var(--panel); filter: brightness(1.1); }
 /* 04/12/2026: momento da rotação × lado da aposta (painel.js rotLado), na célula com sinal do Painel e na Casa × Painel */
 .rot-lado { font-size: 10px; font-weight: 600; color: var(--rc); line-height: 1.3; white-space: nowrap; cursor: help; margin-top: 2px; }
 .rot-lado.forte { display: inline-block; font-weight: 700; border: 1px solid var(--rc); border-radius: 9px; padding: 0 6px; background: color-mix(in srgb, var(--rc) 14%, transparent); }
+.rit-esp { font-size: 10px; font-weight: 500; color: color-mix(in srgb, var(--good) 75%, var(--ink-3)); line-height: 1.3; white-space: nowrap; cursor: help; margin-top: 2px; }
+.rit-esp.fraco { color: var(--ink-3); }
