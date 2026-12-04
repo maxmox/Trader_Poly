@@ -672,6 +672,18 @@ function misturaQ1(mq1, j, starter, t, jogou, minEsp, m, cap) {
   return Math.min(cap, a * m + (1 - a) * taxa * falta);
 }
 
+// grupo do ritmo_min (espelho: base_viva.grupo_ritmo_min): ritmo de pontos = feito ÷ (linha pré × jogados ÷ previstos), 6+ min;
+// 0 frio < 0,7 errando · 1 frio ISOLADO (iso[0]+ tentativas FGA + 0,44·FTA e ≥ iso[1] ponto por tentativa) · 2 0,7–1 · 3 1–1,3 · 4 ≥ 1,3
+export function grupoRitmoMin(rm, j, box, jog, me) {
+  const lp = linhaPre(j, "pts")?.v;
+  if (!(jog >= 6 && me && lp > 0)) return null;
+  const pts = box?.pts ?? 0, rp = pts / ((lp * jog) / me);
+  if (rp < 0.7) {
+    const tsa = (box?.fga ?? 0) + 0.44 * (box?.fta ?? 0);
+    return tsa >= rm.iso[0] && pts >= rm.iso[1] * tsa ? 1 : 0;
+  }
+  return rp < 1.0 ? 2 : rp < 1.3 ? 3 : 4;
+}
 export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   const minEsp = minEspDe(j);
   const min = box?.min || 0;
@@ -679,7 +691,7 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   const espQ = minutosQuarto(j);
   const c = cal?.tab?.minutos && cal.pm != null && rel.p >= 1 && rel.p <= 4 && !rel.fim ? celulaCal(cal.tab, rel.t, cal.pm, minEsp) : null;
   // minutos que ainda deve jogar: o esperado dos quartos que faltam (o atual pela parte que falta), Q4 ajustado pelo placar
-  let minResto = 0, rot = null;
+  let minResto = 0, rot = null, minMostra = 1; // minMostra: fator do ritmo só nos minutos mostrados (ritmo_min)
   const nm = c ? cal.tab.nivel_min ?? null : null;
   if (!rel.fim && !fora && minEsp) {
     if (rel.p > 4) minResto = (minEsp / JOGO_S) * rel.resta * 1.2; // prorrogação: quem joga muito fica
@@ -786,6 +798,21 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
       if (rf && rel.t >= rf.t0 && rel.t < rf.t1 && rel.t % 720 !== 0) {
         const fz = faseRotacao(j, rel, agora), f = fz != null ? rf.f?.[fz]?.[tit] : null;
         if (f) minResto = Math.min(minResto * f, Math.max(cap, minResto));
+      }
+      // 04/12/2026 (nba_pbp/ritmo_min.py, tese do usuário: "o ritmo dá minutos a mais a quem tem espaço na rotação"; e "separe
+      // o começo frio isolado que não tem correlação com perda de minutos"): fator dos minutos que faltam por quarto × papel ×
+      // ritmo de pontos. Base viva (3 temporadas): o frio jogava 0,4–0,6 min a menos do que a conta previa e o quente 0,3–0,5 a
+      // mais; o titular de 32+ igual em qualquer ritmo (já joga o máximo). Frio ISOLADO = fez pouco porque arremessou pouco, não
+      // porque errou (2+ tentativas e ≥ 0,8 ponto por tentativa): não perde minutos. Relativo (a média de cada quarto × papel
+      // não muda), fora das viradas. Fora da amostra: viés do frio −0,41 → −0,05 min, do quente +0,36 → +0,09.
+      // SÓ NOS MINUTOS MOSTRADOS ("fim ~X"), não na justa: no simulador contra a FD a justa com o fator empatou com a de sem
+      // (log-loss 0,6802 × 0,6800, Over EV ≥ 6% +5,3% × +5,9%) — a taxa (bloco comeco) e a FD já contam o ritmo.
+      const rm = c && agora ? cal.tab.ritmo_min : null;
+      if (rm && rel.t > 0 && rel.t % 720 !== 0) {
+        const g = grupoRitmoMin(rm, j, box, agora.jogou || min, minEsp);
+        const pap = tit ? (minEsp >= 32 ? 3 : 2) : (minEsp >= 20 ? 1 : 0);
+        const f = g != null ? rm.f?.[Math.min(3, Math.floor(rel.t / 720))]?.[pap]?.[g] : null;
+        if (f) minMostra = Math.min(minResto * f, Math.max(cap, minResto)) / (minResto || 1);
       }
     }
   }
@@ -936,7 +963,7 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   if (c && ["pts", "reb", "ast"].every((k) => est[k].justa != null) && est.pra?.pre != null) {
     est.pra.justa = est.pts.justa + est.reb.justa + est.ast.justa;
   }
-  return { minEsp, minAgora, minResto: minResto * fMinFaltas, espQ, est, rot, agora, calibrada: !!c };
+  return { minEsp, minAgora, minResto: minResto * fMinFaltas * minMostra, espQ, est, rot, agora, calibrada: !!c };
 }
 
 // Box score da ESPN → { id: {min, pts, reb, ast, tpm, pra, pf, starter, sigla, nome} }
