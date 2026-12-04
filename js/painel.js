@@ -948,7 +948,9 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   // (final − justa pts +0,3 a +0,75, PRA +0,75 a +1,46). Fator sobre o que falta por começo (feito ÷ deveria: frio < 0,7,
   // quente ≥ 1,3) × fase (12/18/24/30/36 min), da liga, e por cima o do jogador encolhido (K pelo teste para frente:
   // aprende 2024-26, testa 2026-27; só nas estatísticas em que ganhou).
-  const c2 = c && rel.t >= 720 && min >= (cal.tab.comeco2?.min ?? 4) ? cal.tab.comeco2 : null;
+  // 04/12/2026: bloco TIRADO da tabela (fora da amostra não acrescentava; log-loss na FD 29/11–03/12 0,6820 → 0,6793 sem
+  // ele, com a mistura_fase refeita). O código fica: sem `comeco2` na tabela, c2 = null.
+  const c2 =c && rel.t >= 720 && min >= (cal.tab.comeco2?.min ?? 4) ? cal.tab.comeco2 : null;
   if (c2) {
     const fz = c2.fases.filter((x) => rel.t >= x).length;
     for (const k of ["pts", "reb", "ast", "tpm"]) {
