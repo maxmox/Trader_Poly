@@ -9,7 +9,7 @@ import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { NOMES, mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
 import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, AUTO, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, ddChip, ddFotos, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -143,9 +143,9 @@ function rotTexto(j, rel, ag) {
 async function carregarDados() {
   if (ST.dados) return ST.dados;
   const ler = (u) => (u.includes("/-.json") ? Promise.resolve({}) : fetch(u, { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}))); // insights antigos desligados (11/11)
-  const [cm, ins, jog, pol, tim, cal, celulas, dd] = await Promise.all(["chance_minuto", "-", "-", "cenarios", "-", "calibra_justa", "calibracao/celulas", "caca_dd"].map((n) => ler(`data/padroes/${n}.json`)));
+  const [cm, ins, jog, pol, tim, cal, celulas] = await Promise.all(["chance_minuto", "-", "-", "cenarios", "-", "calibra_justa", "calibracao/celulas"].map((n) => ler(`data/padroes/${n}.json`)));
   await tabelasPainel(false).catch(() => null); // calibração do jogador por jogo (o mesmo +X pp do Painel)
-  return (ST.dados = { cm, ins, jog, pol, tim, cal, celulas, dd });
+  return (ST.dados = { cm, ins, jog, pol, tim, cal, celulas });
 }
 
 function placarHtml(g, s) {
@@ -260,7 +260,6 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
     if (vivoJ) misturarEst(d.cal, x, j, b, rel, ag, margem(j.time), mkJ?.j?.[j.aid], ult, agoraMs);
     est.set(j.aid, { b, ag, x });
   }
-  const ddF = d.dd?.j ? ddFotos(s?.plays || [], rel) : null; // chips de double-double (fim do Q1 e intervalo)
   let sinais = [];
   try { sinais = sinaisJogo(g, s, d); } catch { /* sem sinais */ }
   const sinalDe = (aid, k) => sinais.find((x) => x.j.aid === aid && x.k === k);
@@ -363,7 +362,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
       : vivoJ && segura ? `<div class="pc-ev espera" title="${antesLance ? `Esta linha da casa foi capturada às ${hhmm(r.em)}, antes do último lance dele nesta estatística: é a linha de antes do lance (a casa já mexeu ou suspendeu). Sem EV: capture de novo (D).` : `Lance dele há ${ue} s nesta estatística: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`}">⏸ ${antesLance ? "captura antes do lance" : "espere"}</div>` : "";
     const ch1 = `${r.j.aid}|${r.k}|${r.casa}`;
     const jg = rotulo || multiCasa ? `<small class="cv-sub">${[rotulo, multiCasa ? esc(CASAS[r.casa] || r.casa) : ""].filter(Boolean).join(" · ")}</small>` : "";
-    return { k: ch1, w, fj: segura ? null : ladoPos(evO, evU), fm: segura ? null : ladoPos(mkVale?.evO, mkVale?.evU), html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
+    return { k: ch1, w, fj: segura ? null : ladoPos(evO, evU), fm: segura ? null : ladoPos(mkVale?.evO, mkVale?.evU), html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? cacaChip(r.j, b, rel, r.k, { quadra: ag ? ag.quadra : null, mg: margem(r.j.time), rinfo: ag ? rotacaoInfo(r.j, rel, ag) : null, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
       <td class="n">${!r.O && !r.U ? `${num(r.L)} <span class="muted">· suspensa</span>` : r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>

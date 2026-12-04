@@ -128,180 +128,65 @@ function umChip(m, x, rel, margem, ctx) {
   return ` <span class="mu-chip${ativo ? " forte" : ""}${contra ? " contra" : ""}" style="color:${cor};border-color:${cor}" title="${esc(tip)}">${esc(txt)}</span>`;
 }
 
-// Caça ao double-double percebida cedo (26/11/2026, pedido do usuário; nba_pbp/caca_dd_cedo.py exportar →
-// data/padroes/caca_dd.json, base viva 2024-27, jogadores com 6+ jogos). Gatilho do fim do Q1 até o fim do Q3: tem ≤ 7
-// assistências/rebotes, um mínimo (3 até o Q2 6:00, 4 até o intervalo, 5 até o Q3 6:00, 6 depois), no ritmo de hoje termina
-// com 10+ pelos minutos previstos, e a outra estatística (pontos ou reb/ast) também no ritmo de 10. Over = no histórico dele,
-// depois desse começo, chegou a 10 (ou a 9) bem mais que a nossa justa dava; Under = começa forte e termina abaixo da justa
-// (o ritmo cai para ~0,88 do normal). Aceso uma vez, fica no jogo. Só informa: não entra na justa.
-const DD_ON = new Map(); // chave → t em que acendeu (o 1º)
-const DD_NOME = { ast: "assistências", reb: "rebotes" };
-const ddMinimo = (t) => (t < 1080 ? 3 : t < 1440 ? 4 : t < 1800 ? 5 : 6);
-// 27/11 (conferido contra a pesquisa nos 147 jogos do simulador): a janela vai só até o Q3 6:00 (o histórico do chip só tem
-// gatilhos até lá) e os minutos vêm do lance a lance (`jogF`, float) — o box da ESPN arredonda os minutos e mudava o gatilho
-function ddGatilho(j, b, rel, x, jogF = null) {
-  if (!b || b.dnp || !rel || rel.fim || rel.t < 720 || rel.t > 1800) return false;
-  const jog = jogF || b.min || 0;
-  const f = b[x] || 0;
-  if (jog < 3 || f > 7 || f < ddMinimo(rel.t)) return false;
-  const falta = Math.max(minEspDe(j) - jog, 0);
-  const noRitmo = (v) => v >= 10 || v + (v / jog) * falta >= 10;
-  return noRitmo(f) && (x === "ast" ? ["pts", "reb"] : ["pts", "ast"]).some((o) => noRitmo(b[o] || 0));
+// Chip 🏹 caça DD (04/12/2026, tese do Syro: "a casa erra mais na rotação"; nba_pbp/dd_rotacao.py, syro/rotacao_robustez.py,
+// syro/rotacao_blowout.py; substituiu os chips 🎯 DD / 🧊 de 26–27/11). Aceso com 3–9 assistências/rebotes, 6+ min jogados,
+// do Q1 6:00 ao Q4 3:00, quando no ritmo de hoje ele termina com 10+ pelos minutos previstos (feito + feito/min × min que
+// faltam) e a outra perna (pontos ou reb/ast) já tem 10+ ou também está no ritmo de 10. "+X" = quanto passa de 10 nesse
+// ritmo; "folga em min" = min que faltam − min que ele precisa no ritmo dele.
+// Quando entrar (Over da linha principal, odd 30 s depois, 2026-27): em quadra −4%; logo que senta −6%; perto da VOLTA
+// (volta prevista −1 min ou na mesa) FD +4% DK +10% (+9–11 pp na mesma ida ao banco: a casa baixa a linha no banco).
+// Destaque = antes da volta com folga em min < 8: FD +8% DK +15% (≥ 8: −8% / −2%); perdendo de 8+: FD −10%. Sem o chip o
+// mesmo momento ≈ 0. Blowout: titular que senta no Q4 com 15+ de diferença volta em 18–34% (parelho 87%). Só informa.
+const CACA_OUTRA = { ast: ["pts", "reb"], reb: ["pts", "ast"] };
+const CACA_NOME = { ast: "assistências", reb: "rebotes", pts: "pontos" };
+// chance de o titular voltar depois de sentar, pelo quarto e placar (2026-27, uma por ida ao banco)
+function cacaVolta(rel, mg) {
+  const a = Math.abs(mg ?? 0);
+  if (rel.p >= 4) return a >= 15 ? (mg > 0 ? 34 : 18) : a >= 8 ? (mg > 0 ? 83 : 68) : 87;
+  if (rel.p === 3 && a >= 15) return mg > 0 ? 83 : 75;
+  return null;
 }
-const pc = (v) => `${Math.round(100 * v)}%`;
-// fotos dos cortes da pesquisa (fim do Q1, Q2 6:00, intervalo, Q3 6:00) pelo lance a lance: o gatilho pode ter acontecido
-// antes do momento atual (página aberta depois, ou o quadro congelado do simulador)
-const DD_CORTES = [720, 1080, 1440, 1800];
-export function ddFotos(plays, rel) {
-  if (!rel) return () => [];
-  const ts = DD_CORTES.filter((T) => rel.fim || T < rel.t);
-  if (!ts.length) return () => [];
-  // lances até o corte (a contagem e os minutos usam só o que tinha acontecido até ali)
-  const corte = Object.fromEntries(ts.map((T) => [T, (plays || []).filter((x) => tempoDe(x.period?.number ?? 1, x.clock?.displayValue) <= T && (x.period?.number ?? 1) <= Math.ceil(T / 720))]));
-  const cont = Object.fromEntries(ts.map((T) => [T, contarAte(corte[T], 99)]));
-  return (aid, titular) => ts.map((T) => {
-    const c = cont[T][String(aid)];
-    if (!c) return null;
-    const p = Math.ceil(T / 720), seg = segundosPorPeriodo(corte[T], String(aid), { p, resta: 720 * p - T }, titular);
-    return { t: T, b: { ...c, min: seg.slice(0, p).reduce((a, v) => a + v, 0) / 60 } };
-  }).filter(Boolean);
-}
-// simulador: a conta do histórico refeita SEM o jogo do quadro (e a mesma regra de seleção: 6+ jogos, ±8 pp)
-function ddSemJogo(c, gid, minJogos = 6) {
-  if (!gid || !c?.jg || !c.jg.some((r) => String(r[0]) === String(gid))) return c;
-  const R = c.jg.filter((r) => String(r[0]) !== String(gid));
-  const est = (S) => {
-    const n = S.length, m = (f) => S.reduce((a, r) => a + f(r), 0) / n;
-    return { n, o10: m((r) => r[3] >= 10), p10: m((r) => r[4] / 1000), o9: m((r) => r[3] >= 9), p9: m((r) => r[5] / 1000), d: m((r) => r[3] - r[6] / 10) };
-  };
-  if (R.length < minJogos) return null;
-  const e = est(R), over = c.lado === "over", sg = over ? 1 : -1;
-  const ok = over ? (e.o10 - e.p10 >= 0.08 || e.o9 - e.p9 >= 0.1) && e.d > 0 : e.o10 - e.p10 <= -0.08 && e.o9 - e.p9 <= 0 && e.d < 0;
-  if (!ok) return null;
-  const per = [R.filter((r) => r[1] < 20250801), R.filter((r) => r[1] >= 20250801)].map((S) => (S.length ? est(S) : null));
-  const ce = R.reduce((a, r) => a + r[8], 0), ee = R.reduce((a, r) => a + r[9], 0);
-  const pl = (S) => { if (!S.length) return null; const x = est(S); return [x.n, x.o10, x.p10, x.d]; };
-  const dt = (d) => `${String(d).slice(6)}/${String(d).slice(4, 6)}/${String(d).slice(2, 4)}`;
-  return { ...c, ...e, ritmo: ee ? ce / ee : null, cons: per.every((x) => x && sg * (x.o10 - x.p10 + x.o9 - x.p9) > 0),
-    placar: { par: pl(R.filter((r) => !r[7])), aberto: pl(R.filter((r) => r[7])) }, ult: R.slice(-5).map((r) => `${dt(r[1])}: ${r[2]}→${r[3]}`), semJogo: true,
-    z: ddZ(R, over) };
-}
-// Força do chip (27/11/2026, pedido do usuário: Sengun/Josh Hart "valem mais"): z da evidência do histórico dele =
-// média de (Σ chegou a 10 − Σ chance da justa) ÷ √Σ p(1−p) e o mesmo no 9, com o sinal do lado (junta o tamanho do excesso
-// e o nº de jogos). Teste honesto (scratchpad dd_forca.py: força só com jogos ANTERIORES, todos os jogadores, até o intervalo,
-// chip cheio): Over z ≥ 2 → Over 9,5 +34% [+8; +57] (81 apostas, 12 jogadores) e linha menor +27% [+6; +49] (102), sem chip
-// +4%; z 1,5–2 → +4% / −2% (= sem chip); z < 1,5 → −4% / +6%. Under: nenhuma faixa de força ganhou do sem chip.
-function ddZ(rows, over) {
-  if (!rows?.length) return null;
-  let o10 = 0, p10 = 0, v10 = 0, o9 = 0, p9 = 0, v9 = 0;
-  for (const r of rows) {
-    const a = r[4] / 1000, b = r[5] / 1000;
-    o10 += r[3] >= 10; p10 += a; v10 += a * (1 - a); o9 += r[3] >= 9; p9 += b; v9 += b * (1 - b);
-  }
-  return ((over ? 1 : -1) * ((o10 - p10) / Math.sqrt(v10 || 1e-9) + (o9 - p9) / Math.sqrt(v9 || 1e-9))) / 2;
-}
-const ddNivel = (z) => (z == null ? 1 : z >= 2 ? 3 : z >= 1.5 ? 2 : 1);
-const DD_PONTOS = { 1: "●○○", 2: "●●○", 3: "●●●" };
-// Regras de aposta do chip (26/11/2026, nba_pbp/caca_dd_aposta.py, odd do simulador, momentos até o intervalo):
-//   🎯 Over: justa ≥ 9,5 → Over 9,5 (não subir a linha: eles param no 10); justa < 9,5 → Over na linha padrão (a ,5 mais perto
-//      da justa); cheio = em quadra e odd do 9,5 entre 1,5 e 3 (linha menor 1,7–2,5).
-//   🧊 Under: Under 9,5 com odd ≥ 1,5; se o 9,5 paga pouco, Under na linha padrão em jogo até 10 pontos.
-// ⚠ Os percentuais medidos em 26/11 olhavam o futuro (qualificavam só quem terminou com chip). No teste honesto (todos os
-// jogadores, só jogos anteriores) o chip com 6+ jogos ≈ sem chip; o valor aparece só no Over com força alta (ddZ ≥ 2).
-// A odd mostrada é a nossa (justa, sem margem; no simulador, a mesma do simulador).
-let DD_RECAL = null; // o simulador registra a recalibração dele (odd igual à do quadro)
-export function ddRecalSim(fn) { DD_RECAL = fn; }
-function ddOdd(viva, aid, x, t, L, lado, sim) {
-  const e = viva?.est?.[x], tab = viva?.tab || PAINEL.cal;
-  if (!e || e.justa == null || !tab) return null;
-  const c = chanceLinha(tab, aid, t, [[x, Math.max(e.justa - e.feito, 0)]], e.feito, L, { quadra: !!viva.quadra, tit: !!viva.tit, mg: viva.mg });
-  if (!c) return null;
-  let pO = c.over;
-  if (sim && DD_RECAL) pO = DD_RECAL(t, x, `${viva.quadra ? 1 : 0}${viva.tit ? 1 : 0}`, e.justa - e.feito, pO);
-  const p = lado === "O" ? pO : 1 - pO;
-  return p < 0.04 ? null : Math.round(100 / p) / 100;
-}
-const ddOdd2 = (v) => (v == null ? "–" : num(v, 2));
-// sugestão de aposta do chip agora: {L, lado, odd, forte, motivo}
-function ddSugestao(c, x, viva, aid, t, f, sim) {
-  const e = viva?.est?.[x];
-  if (!e || e.justa == null) return null;
-  const Lp = Math.max(Math.floor(e.justa) + 0.5, f + 0.5);
-  const quadra = viva.quadra !== false;
-  if (c.lado === "over") {
-    if (f >= 10) return null;
-    const L = Lp < 9.5 ? Lp : 9.5;
-    const odd = ddOdd(viva, aid, x, t, L, "O", sim);
-    if (odd == null) return { L, lado: "O", odd, forte: false, motivo: "sem odd" };
-    const faixa = L === 9.5 ? odd >= 1.5 && odd <= 3 : odd >= 1.7 && odd <= 2.5;
-    const motivo = !quadra ? "no banco" : faixa ? "" : L === 9.5 ? (odd < 1.5 ? "odd baixa" : "loteria") : odd < 1.7 ? "odd baixa" : "odd alta";
-    return { L, lado: "O", odd, forte: quadra && faixa, motivo };
-  }
-  if (f >= 10) return { L: 9.5, lado: "U", odd: null, forte: false, motivo: "passou de 10" };
-  const projAlta = e.pre != null && e.pre >= 8.5;
-  const odd9 = ddOdd(viva, aid, x, t, 9.5, "U", sim);
-  if (odd9 != null && odd9 >= 1.5) return { L: 9.5, lado: "U", odd: odd9, forte: !projAlta, motivo: projAlta ? "projeção alta" : "" };
-  const parelho = Math.abs(viva.mg ?? 0) <= 10;
-  if (Lp < 9.5 && parelho) {
-    const odd = ddOdd(viva, aid, x, t, Lp, "U", sim);
-    return { L: Lp, lado: "U", odd, forte: !projAlta && odd != null, motivo: projAlta ? "projeção alta" : "" };
-  }
-  return { L: 9.5, lado: "U", odd: odd9, forte: false, motivo: !parelho ? "placar aberto" : "odd baixa" };
-}
-export function ddChip(dd, j, b, rel, gid, so = null, fotos = null, viva = null) {
-  const e = dd?.j?.[j?.aid];
-  if (!e) return "";
-  const sim = PAINEL.parada === "quadro congelado";
-  return ["ast", "reb"].filter((x) => e[x] && (!so || so === x)).map((x) => {
-    const c = sim ? ddSemJogo(e[x], gid, dd.min_jogos ?? 6) : e[x];
-    if (!c) return "";
-    const chave = `${gid}|${j.aid}|${x}`;
-    // quando acendeu: fotos dos cortes já passados, o momento atual e (ao vivo) a memória do 1º acendimento
-    const ts = (fotos || []).filter((f) => ddGatilho(j, f.b, { t: f.t, fim: false }, x)).map((f) => f.t);
-    if (ddGatilho(j, b, rel, x, viva?.jog)) ts.push(rel.t);
-    if (!sim && DD_ON.has(chave)) ts.push(DD_ON.get(chave));
-    const over = c.lado === "over";
-    const cor = over ? "var(--good)" : "var(--bad)";
-    const ab = x === "ast" ? "ast" : "reb";
-    const hist = `Histórico${c.semJogo ? " (sem este jogo)" : ""}: ${c.n} jogos com esse começo · 10+ em ${pc(c.o10)} × justa ${pc(c.p10)} · 9+ em ${pc(c.o9)} × ${pc(c.p9)}${c.cons ? " · repetiu nas 2 temporadas" : ""}`;
-    const teste = over ? "Teste: só ●●● (z ≥ 2) ganhou do sem chip — Over 9,5 +34%, linha menor +27%." : "Teste: no Under nenhuma força ganhou do sem chip.";
-    if (!ts.length) {
-      // 27/11 (usuário): botão "Chips DD" na lateral — ligado, mostra também os que ainda não acenderam, apagados
-      if (!PAINEL.ddTodos) return "";
-      const z0 = c.z !== undefined ? c.z : ddZ(c.jg, over), nv0 = ddNivel(z0);
-      const fase = !rel || rel.p === 0 ? "antes do jogo" : rel.fim || rel.t > 1800 ? "não acendeu (a janela vai até o Q3 6:00)" : rel.t < 720 ? "acende a partir do fim do Q1" : "ainda não acendeu";
-      const tip0 = [
-        `${over ? "🎯 Double-double" : "🧊 Começo forte → abaixo da justa"} · ${DD_NOME[x]} · força ${DD_PONTOS[nv0]} z ${z0 == null ? "–" : num(z0, 2)}`,
-        `Apagado: ${fase}. Acende do fim do Q1 ao Q3 6:00 com ≤ 7 ${DD_NOME[x]}, pelo menos ${ddMinimo(rel?.t ?? 720)} agora, no ritmo de 10 e com a outra estatística também no ritmo de 10.`,
-        hist, `Últimos: ${(c.ult || []).slice(-3).join(" · ")}`, teste,
-      ].join("\n");
-      return ` <span class="mu-chip dd-apagado${nv0 === 3 ? " dd-f3" : ""}" style="color:${cor};border-color:${cor}" title="${esc(tip0)}">${esc(`${over ? `🎯 DD ${ab} ↑` : `🧊 ${ab} ↓`} ${DD_PONTOS[nv0]}`)}</span>`;
+// o = { quadra (true/false/null), mg (placar do time dele), rinfo (rotacaoInfo: volta em s), jog (min jogados, lance a lance) }
+export function cacaChip(j, b, rel, so = null, o = {}) {
+  if (!b || b.dnp || !rel || rel.fim || rel.p < 1 || rel.p > 4 || rel.t < 360 || rel.t > 2700) return "";
+  const jm = o.jog || b.min || 0;
+  if (jm < 6) return "";
+  const me = minEspDe(j), rem = Math.max(me - jm, 0);
+  const noRitmo = (v) => v >= 10 || v * (1 + rem / jm) >= 10;
+  return ["ast", "reb"].filter((x) => !so || so === x).map((x) => {
+    const f = b[x] || 0;
+    if (f < 3 || f > 9) return "";
+    const rate = f / jm, proj = f + rate * rem;
+    const outra = CACA_OUTRA[x].find((k) => noRitmo(b[k] || 0));
+    if (proj < 10 || !outra) return "";
+    const folga = proj - 10, fmin = rem - (10 - f) / rate;
+    const mg = o.mg ?? 0, volta = o.rinfo?.volta, pv = cacaVolta(rel, mg);
+    let acao = "", motivo = "", forte = false, agora;
+    if (o.quadra !== false) {
+      acao = o.quadra == null ? "" : "esperar sentar";
+      agora = "Agora: em quadra — esperar ele sentar e entrar perto da volta (em quadra o Over perdeu 4%).";
+    } else if (volta != null && volta > 60) {
+      acao = `entrar em ~${mmssR(volta - 60)}`;
+      agora = `Agora: no banco, volta típica em ~${mmssR(volta)} → entrar 1 min antes (ou quando ele for à mesa).`;
+    } else if (volta == null) {
+      acao = "entrar na mesa";
+      motivo = pv != null && pv < 50 ? `volta ${pv}%` : "";
+      agora = "Agora: no banco, sem volta típica → entrar quando ele for à mesa (logo que senta o Over perdeu 6%).";
+    } else {
+      acao = "entrar agora";
+      motivo = fmin >= 8 ? "folga grande" : mg <= -8 ? "perdendo 8+" : pv != null && pv < 50 ? `volta ${pv}%` : "";
+      forte = !motivo;
+      agora = `Agora: volta típica em ~${mmssR(volta)} → é o momento${motivo ? ` (mas ${motivo})` : ""}.`;
     }
-    const tAceso = Math.min(...ts);
-    if (!sim) DD_ON.set(chave, tAceso);
-    const f = b?.[x] ?? 0;
-    const feito = over && f >= 10;
-    const sg0 = feito || rel?.fim || !viva ? null : ddSugestao(c, x, viva, String(j.aid), rel?.t ?? 0, f, sim);
-    // momento: cheio só do fim do Q1 ao intervalo; no 2º tempo a nossa odd já paga o Over de quem está quente (sem chip
-    // igual) e o Over que só acende no intervalo não teve vantagem
-    const tarde = over && tAceso >= 1440, seg = (rel?.t ?? 0) > 1440;
-    const sg = sg0 && sg0.forte && (tarde || seg) ? { ...sg0, forte: false, motivo: tarde ? "acendeu tarde" : "2º tempo" } : sg0;
-    const aposta = sg ? ` ${num(sg.L)}${sg.odd != null ? ` @${ddOdd2(sg.odd)}` : ""}` : "";
-    const z = c.z !== undefined ? c.z : ddZ(c.jg, over), nv = ddNivel(z);
-    const txt = `${over ? `🎯 DD ${ab} ↑` : `🧊 ${ab} ↓`} ${DD_PONTOS[nv]}${feito ? " ✓" : aposta}${sg?.motivo ? ` · ${sg.motivo}` : ""}`;
-    const forte = !feito && (sg ? sg.forte : true);
-    // título curto e direto (27/11, usuário): força com o z, a aposta de agora, o histórico em uma linha e o que o teste diz
-    const zTxt = z == null ? "–" : num(z, 2);
-    const agora = feito ? "Agora: já fez 10 ✓"
-      : sg ? `Agora: ${sg.lado === "O" ? "Over" : "Under"} ${num(sg.L)}${sg.odd != null ? ` @${ddOdd2(sg.odd)}` : ""} · ${sg.forte ? "na faixa (cheio)" : sg.motivo || "fora da faixa"}` : "";
     const tip = [
-      `${over ? "🎯 Double-double" : "🧊 Começo forte → abaixo da justa"} · ${DD_NOME[x]} · força ${DD_PONTOS[nv]} z ${zTxt}`,
+      `🏹 Caça ao DD · ${CACA_NOME[x]}: ${f} em ${num(jm)} min; no ritmo termina com ~${num(proj)} (+${num(folga)}) pelos ${num(me, 0)} min previstos · folga em min ${num(fmin)}`,
+      `Outra perna: ${CACA_NOME[outra]} ${b[outra] || 0}${(b[outra] || 0) >= 10 ? "" : " (no ritmo de 10)"}`,
       agora,
-      hist,
-      `Últimos: ${(c.ult || []).slice(-3).join(" · ")}`,
-      teste,
+      pv != null && o.quadra === false ? `Titular que senta no ${rel.p}º quarto com esse placar volta em ~${pv}%.` : "",
+      "Teste (Over da linha principal, 2026-27): perto da volta FD +4% DK +10%; com folga em min < 8 FD +8% DK +15% (≥ 8: −8% / −2%); perdendo de 8+ FD −10%. Sem o chip o mesmo momento ≈ 0. Validar para a frente.",
     ].filter(Boolean).join("\n");
-    return ` <span class="mu-chip${feito ? " contra" : forte ? " forte" : ""}${nv === 3 ? " dd-f3" : ""}${PAINEL.ddTodos && !feito ? " dd-aceso" : ""}" style="color:${cor};border-color:${cor}" title="${esc(tip)}">${esc(txt)}</span>`;
+    const txt = `🏹 DD ${x} +${num(folga)}${acao ? ` · ${acao}` : ""}${motivo ? ` · ${motivo}` : ""}`;
+    return ` <span class="mu-chip${forte ? " forte" : ""}" style="color:var(--good);border-color:var(--good)" title="${esc(tip)}">${esc(txt)}</span>`;
   }).join("");
 }
 
@@ -1170,7 +1055,6 @@ const COR_O = "var(--sig-o)", COR_U = "var(--sig-u)";
 let PAINEL = { sel: null, sb: null, sum: null, pol: null, carregando: false };
 try { PAINEL.sel = localStorage.getItem("traderpoly.painel") || null; } catch { /* sem armazenamento */ }
 try { PAINEL.mup = localStorage.getItem("traderpoly.painel.mup") === "1"; } catch { PAINEL.mup = false; }
-try { PAINEL.ddTodos = localStorage.getItem("traderpoly.painel.ddtodos") === "1"; } catch { PAINEL.ddTodos = false; }
 // DK/FanDuel ao vivo embaixo da justa (30/11/2026, PropLine pelo Worker); ligado por padrão
 try { PAINEL.mkOn = localStorage.getItem("traderpoly.painel.mk") !== "0"; } catch { PAINEL.mkOn = true; }
 
@@ -1199,8 +1083,6 @@ function mupHtml(j) {
   return `<span class="pj-mu" title="${esc(tit)}">${it("pts", "pts", 1)} ${it("reb", "reb", 1)}<small class="muted">(of ${sinalN(m.oreb ?? 0, 1)}/def ${sinalN(m.dreb ?? 0, 1)})</small> ${it("ast", "ast", 1)}<small class="muted">(3 ${sinalN(m.a3 ?? 0, 1)}/aro ${sinalN(m.ap ?? 0, 1)})</small> ${it("tpm", "3PM", 2)}</span>`;
 }
 const botaoMup = () => `<button type="button" class="btn-mup${PAINEL.mup ? " on" : ""}" data-mup title="Mostrar embaixo do nome o que o matchup (defesa × posição dele, por tipo) indica a mais/a menos que o normal. Não muda a justa.">Matchup ${PAINEL.mup ? "ligado" : "desligado"}</button>`;
-// chips 🎯 DD / 🧊 Under (27/11, usuário): ligado = todos os jogadores com chip aparecem (apagados até acender, os acesos em
-// destaque); desligado = só aparecem quando acendem
 const botaoMk = () => `<button type="button" class="btn-mup${PAINEL.mkOn ? " on" : ""}" data-mk title="Mostrar embaixo da linha justa a linha principal da FanDuel agora (ou da DK, se a FD não tiver) com as odds de Over e Under e o EV real (justa mista contra a odd dela): destaque a partir de 10%, mais forte em 15% e ★ em 20% (verde = Over, vermelho = Under; Under tracejado = não validado no teste). A justa mista continua valendo com o botão desligado.">FD ao vivo ${PAINEL.mkOn ? "ligado" : "desligado"}</button>`;
 // EV REAL na odd da FD (30/11/2026, pedido do usuário: "a odd da FD no Painel e destaque só com EV real > 10%, destaques
 // diferentes para > 15% e > 20%"): chance pela justa mista (nossa + FD) contra a odd da FD com margem, no lado de maior EV.
@@ -1367,7 +1249,6 @@ function mkCel(aid, k, justa, e = null) {
   const cor = Math.abs(d) < 0.5 ? "var(--ink-3)" : d > 0 ? COR_O : COR_U;
   return `<div class="pc-mk" title="${esc(tit)}. Seta: a nossa justa acima (azul) ou abaixo (laranja) da linha deles."><span style="color:${cor}">${Math.abs(d) < 0.5 ? "" : d > 0 ? "▲" : "▼"}</span>${CASAS_MERCADO[c]} ${num(s.L)} <small>${Math.round(100 * s.p)}%${s.susp ? " ⏸" : ""}</small></div>`;
 }
-const botaoDD = () => `<button type="button" class="btn-mup${PAINEL.ddTodos ? " on" : ""}" data-ddtodos title="Ligado: mostra todos os chips 🎯 DD / 🧊 Under do dia — os que ainda não acenderam ficam apagados e os acesos em destaque. Desligado: o chip só aparece quando acende.">Chips DD ${PAINEL.ddTodos ? "ligados" : "desligados"}</button>`;
 
 function quandoTxt(st) {
   const e = st?.type?.state;
@@ -1494,8 +1375,8 @@ function celQuarto(real, esp, q, rel) {
 }
 
 // chips ao lado do nome (rotação, marcador, double-double, hierarquia): o mesmo no quadro do Painel e na aba Celular
-export function chipsJogador({ j, b, x, quadra, mq, rot, mg, ch, hv }, rel) {
-  return `${rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${ddChip(PAINEL.dd, j, b, rel, PAINEL.gid, null, PAINEL.ddF ? PAINEL.ddF(j.aid, !!b?.starter) : null, { est: x?.est, quadra, tit: !!b?.starter, mg, tab: PAINEL.cal, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}`;
+export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, mg, ch, hv }, rel) {
+  return `${rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}`;
 }
 
 function tabelaTime(sigla, linhas, semBase, rel) {
@@ -1726,7 +1607,6 @@ export function dadosJogo(g, s) {
   const box = lerBox(s);
   const placar = Object.fromEntries((comp?.competitors || []).map((c) => [c.team.abbreviation, Number(c.score) || 0]));
   const plays = s?.plays || [];
-  PAINEL.ddF = PAINEL.dd?.j ? ddFotos(plays, rel) : null; // chips de double-double: fotos do fim do Q1 e do intervalo
   const out = (g.lesoes ? Object.values(g.lesoes).flat() : []).filter((x) => /\(Out\)/.test(x)).map((x) => x.replace(/ \(.*$/, ""));
   const porTime = {};
   const vistos = new Set();
@@ -1852,7 +1732,7 @@ function alSalvar() {
 }
 // gatilhos de um jogo agora: a conta do quadro (dadosJogo com a FD/DK deste jogo); inclui os ⏳ (EV ≥ 10% sem pegar)
 function gatilhosJogo(g, s, mv) {
-  const antes = { mkJ: PAINEL.mkJ, gid: PAINEL.gid, ddF: PAINEL.ddF, mkSim: PAINEL.mkSim };
+  const antes = { mkJ: PAINEL.mkJ, gid: PAINEL.gid, mkSim: PAINEL.mkSim };
   try {
     PAINEL.mkSim = null;
     PAINEL.mkJ = linhasDoJogo(mv, g);
@@ -2190,14 +2070,12 @@ export async function tabelasPainel(esperarCj = true) {
   // duas vezes o que a justa calibrada já tem; o que ainda se sustentou (começo × momento × placar, quente com o time)
   // virou fator da própria justa (calibra_justa.json). Setas, alvos e sinais ficam vazios.
   PAINEL.ins = PAINEL.ins || {}; PAINEL.jog = PAINEL.jog || {}; PAINEL.tim = PAINEL.tim || {};
-  // caça ao double-double percebida cedo (26/11): chips 🎯 DD ↑ / 🧊 ↓
-  const [pol, cm, cal, dd] = await Promise.all([
+  const [pol, cm, cal] = await Promise.all([
     PAINEL.pol || pegar("data/padroes/cenarios.json"),
     PAINEL.cm || pegar("data/padroes/chance_minuto.json"),
     PAINEL.cal || pegar("data/padroes/calibra_justa.json"),
-    PAINEL.dd || pegar("data/padroes/caca_dd.json", true),
   ]);
-  Object.assign(PAINEL, { pol, cm, cal, dd });
+  Object.assign(PAINEL, { pol, cm, cal });
   if (esperarCj && PAINEL.cjP) await PAINEL.cjP;
 }
 
@@ -2214,13 +2092,6 @@ export function painelCongelado(g, s) {
   } finally { Object.assign(PAINEL, antes); }
 }
 export { ligarDetalhes, paradaDe, quandoTxt as quandoPainel };
-// aba Celular (28/11): o mesmo botão "Chips DD" (ligado = todos os chips do dia, os apagados mais claros)
-export const ddTodosLigado = () => !!PAINEL.ddTodos;
-export function alternarDDTodos() {
-  PAINEL.ddTodos = !PAINEL.ddTodos;
-  try { localStorage.setItem("traderpoly.painel.ddtodos", PAINEL.ddTodos ? "1" : "0"); } catch { /* sem armazenamento */ }
-  return PAINEL.ddTodos;
-}
 
 export async function mostrarPainel(el, dia, espn, forcar = false) {
   if (!dia || PAINEL.carregando || document.hidden) return;
@@ -2258,7 +2129,7 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     alertasTodos(dia, espn, mv, g, sumG); // alertas da FD de todos os jogos (os outros chegam em segundo plano)
     const corpo = jogoHtml(g, sumG);
     const rolagem = vivo.querySelector(".pn-esq")?.scrollTop || 0; // a coluna é refeita a cada 10 s: mantém onde estava
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small><div class="al-wrap">${alFeedHtml()}</div>${botaoMup()}${botaoDD()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoDD()}${botaoMk()}<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details></div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small><div class="al-wrap">${alFeedHtml()}</div>${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details></div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
     const esq = vivo.querySelector(".pn-esq");
     if (esq) esq.scrollTop = rolagem;
     ligarDetalhes(vivo);
@@ -2273,12 +2144,6 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     for (const b of vivo.querySelectorAll("[data-mk]")) b.onclick = () => {
       PAINEL.mkOn = !PAINEL.mkOn;
       try { localStorage.setItem("traderpoly.painel.mk", PAINEL.mkOn ? "1" : "0"); } catch { /* sem armazenamento */ }
-      PAINEL.carregando = false;
-      mostrarPainel(el, dia, espn, false);
-    };
-    for (const b of vivo.querySelectorAll("[data-ddtodos]")) b.onclick = () => {
-      PAINEL.ddTodos = !PAINEL.ddTodos;
-      try { localStorage.setItem("traderpoly.painel.ddtodos", PAINEL.ddTodos ? "1" : "0"); } catch { /* sem armazenamento */ }
       PAINEL.carregando = false;
       mostrarPainel(el, dia, espn, false);
     };

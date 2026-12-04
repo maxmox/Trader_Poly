@@ -6,7 +6,7 @@
 import { esc } from "./formato.js";
 import {
   ESTATS, dadosJogo, chipsJogador, cenarioJogo, tabelasPainel, horaAnalise, seloMin, confMin, paradaDe, quandoPainel,
-  rotacaoChip, ddTodosLigado, alternarDDTodos, atualizarMercado,
+  rotacaoChip, atualizarMercado,
 } from "./painel.js";
 
 const num = (v, c = 1) => (v == null || !isFinite(v) ? "–" : Number(v).toFixed(c).replace(".", ","));
@@ -45,7 +45,7 @@ function opcoes(g, vivo) {
   const t = CEL.op.time;
   const times = [["todos", "Os dois"], [g.fora, g.fora], [g.casa, g.casa]].map(([v, r]) => botao(`data-cel-time="${esc(v)}"`, t === v, esc(r))).join("");
   const est = ESTATS.map(([k, n]) => botao(`data-cel-est="${k}"`, CEL.op.est.includes(k), n)).join("");
-  return `<div class="cel-ops"><span class="cel-grupo">${times}${vivo ? botao("data-cel-quadra", CEL.op.quadra, "só em quadra") : ""}</span><span class="cel-grupo">${est}</span><span class="cel-grupo">${botao("data-cel-dd", ddTodosLigado(), `Chips DD ${ddTodosLigado() ? "ligados" : "desligados"}`)}</span></div>`;
+  return `<div class="cel-ops"><span class="cel-grupo">${times}${vivo ? botao("data-cel-quadra", CEL.op.quadra, "só em quadra") : ""}</span><span class="cel-grupo">${est}</span></div>`;
 }
 
 // estatística: feito (cor do ritmo) → linha justa (negrito) · pré (seta = justa acima/abaixo da pré)
@@ -144,7 +144,6 @@ export async function mostrarCelular(el, dia, espn, forcar = false) {
           if (b.dataset.celTime) { CEL.op.time = b.dataset.celTime; guardar(); return redesenhar(); }
           if (b.dataset.celQuadra != null) { CEL.op.quadra = !CEL.op.quadra; guardar(); return redesenhar(); }
           if (b.dataset.celEst) { const k = b.dataset.celEst, s = new Set(CEL.op.est); if (s.has(k)) { if (s.size > 1) s.delete(k); } else s.add(k); CEL.op.est = [...s]; guardar(); return redesenhar(); }
-          if (b.dataset.celDd != null) { alternarDDTodos(); return redesenhar(); }
           return;
         }
         const chip = ev.target.closest("[title]");
