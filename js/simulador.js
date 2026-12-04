@@ -1,7 +1,8 @@
 // Simulador do Painel (padroes.html, aba "Simulador", 18/11/2026, pedido do usuário): o MESMO quadro do Painel,
 // congelado num momento de um jogo já encerrado (Q1 6:00, fim do Q1, Q2 6:00, intervalo, Q3 6:00, Q4 6:00). O exercício
 // é bater a nossa linha justa: até 3 apostas por quadro (1 u cada desde 18/11, pedido do usuário; ou nenhuma), Over/Under contra a justa daquele
-// momento, numa linha de 0,5 em 0,5 com a odd justa da nossa chance (18/11, 2ª versão). Depois de salvar: ver o gabarito ou ir ao próximo quadro (sorteado entre os jogos do time
+// momento, numa linha de 0,5 em 0,5 com a odd justa da nossa chance (18/11, 2ª versão; desde 04/12, na linha da FD, a odd
+// real da FD). Depois de salvar: ver o gabarito ou ir ao próximo quadro (sorteado entre os jogos do time
 // escolhido). Placar com acertos e erros por estatística, momento, lado, tamanho, time, ritmo e placar.
 // Base: data/padroes/sim/ (nba_pbp/simulador_base.py) = análise do dia na ÚLTIMA versão gravada ANTES do início de cada
 // jogo (as republicações com o jogo rolando já tinham linha ao vivo). O lance a lance da ESPN é cortado no momento e o
@@ -60,8 +61,19 @@ function recal(mk, k, est, rem, p) {
   return sgm(x.reduce((s1, v, i) => s1 + v * (w[i] ?? 0), 0));
 }
 const linhaPadrao = (e) => (e?.justa == null ? null : Math.max(Math.floor(e.justa) + 0.5, e.feito + 0.5));
-// {O: {p, odd} | null, U: {p, odd} | null, push} na linha L para o jogador aid na estatística k
+// 04/12/2026 (usuário: "as odds do simulador usa a odd da FD que temos"): na linha da FD daquele momento (sim_mercado: [casa
+// 0 FD/1 DK, L, chance do Over sem margem, velha, recente, odd Over, odd Under, s]) cada lado paga a odd REAL da FD, com a
+// margem → o lucro mede se ele bate a FD. Linha velha (a FD não mexeu depois do último lance dele) fica de fora, como na
+// justa mista: ao vivo a casa suspende ou atualiza, pagar o preço velho daria vantagem falsa. Sem FD: a odd do modelo.
+function linhaFD(aid, k) {
+  const e = S.q?.ctx?.jogadores?.[aid]?.est?.[k], x = S.mercQ?.[aid]?.[k] ?? S.mercQ?.[String(aid)]?.[k];
+  if (!e || e.justa == null || !x || x[0] !== 0 || x[3] || !(x[5] > 1) || !(x[6] > 1) || x[1] < e.feito + 0.5) return null;
+  return { L: x[1], o: x[5], u: x[6], pO: x[2] };
+}
+// {O: {p, odd} | null, U: {p, odd} | null, push, fd} na linha L para o jogador aid na estatística k
 function oddsLinha(aid, k, L) {
+  const fd = linhaFD(aid, k);
+  if (fd && L === fd.L) return { O: { p: fd.pO, odd: fd.o }, U: { p: 1 - fd.pO, odd: fd.u }, push: 0, fd: true };
   const j = S.q?.ctx?.jogadores?.[aid], e = j?.est?.[k];
   if (!e || e.justa == null || L == null) return null;
   const c = chanceJusta(aid, S.q.m.t, k, e, L, { quadra: j.quadra, tit: j.tit, mg: j.margem });
@@ -231,19 +243,20 @@ function infoSlot(x) {
   if (linhaDe(e) == null) return `<span style="color:var(--bad)">sem linha justa nesta estatística</span>`;
   const c = calJog(x.aid, x.k, S.q.id);
   const cal = !c ? "" : c.over == null ? ` <span class="muted">(calibração dele: ${c.n} jogo${c.n === 1 ? "" : "s"}, pouco)</span>` : ` ${calJogHtml(x.aid, x.k, S.q.id)}`;
-  return `nossa justa <b>${num(linhaDe(e))}</b>${cal} · pré ${num(e.pre)} · tem ${e.feito} em ${num(j.min, 0)} min${e.deveria != null ? ` (deveria ${num(e.deveria)})` : ""}`;
+  const fd = linhaFD(x.aid, x.k);
+  return `nossa justa <b>${num(linhaDe(e))}</b>${cal} · ${fd ? `FD <b>${num(fd.L)}</b> (${odd2(fd.o)} / ${odd2(fd.u)})` : `<span class="muted">sem FD</span>`} · pré ${num(e.pre)} · tem ${e.feito} em ${num(j.min, 0)} min${e.deveria != null ? ` (deveria ${num(e.deveria)})` : ""}`;
 }
-// linha da aposta: a escolhida ou a ,5 mais perto da justa
+// linha da aposta: a escolhida, senão a da FD daquele momento, senão a ,5 mais perto da justa
 const linhaSlot = (x) => {
   const e = S.q?.ctx?.jogadores?.[x.aid]?.est?.[x.k];
   if (!e || e.justa == null) return null;
-  return x.L != null && x.L >= e.feito + 0.5 ? x.L : linhaPadrao(e);
+  return x.L != null && x.L >= e.feito + 0.5 ? x.L : linhaFD(x.aid, x.k)?.L ?? linhaPadrao(e);
 };
 function ladoHtml(x, trava) {
   const L = x.aid ? linhaSlot(x) : null, od = L != null ? oddsLinha(x.aid, x.k, L) : null;
   const e = S.q.ctx.jogadores[x.aid]?.est?.[x.k];
   const menos = L == null || L - 0.5 < (e?.feito ?? 0) + 0.5 || S.salvo ? " disabled" : "";
-  const bt = (lado, nm) => { const o = od?.[lado]; return `<button type="button" data-lado="${lado}" aria-pressed="${x.lado === lado}"${trava || (o ? "" : " disabled")}>${nm} <small>${o ? `@${odd2(o.odd)}` : "—"}</small></button>`; };
+  const bt = (lado, nm) => { const o = od?.[lado]; return `<button type="button" data-lado="${lado}" aria-pressed="${x.lado === lado}"${trava || (o ? "" : " disabled")}>${nm} <small>${o ? `@${odd2(o.odd)}${od.fd ? " FD" : ""}` : "—"}</small></button>`; };
   return `<span class="sim-linha"><button type="button" class="sim-lmenos" title="linha − 0,5"${menos}>−</button><b>${L == null ? "–" : num(L)}</b><button type="button" class="sim-lmais" title="linha + 0,5"${L == null || S.salvo ? " disabled" : ""}>+</button></span>
       <span class="sim-lado">${bt("O", "Over")}${bt("U", "Under")}</span>`;
 }
@@ -266,7 +279,7 @@ function desenharApostas(msg = "") {
     ? `<span class="sim-ok">✓ Registrado no placar</span><button type="button" id="sim-ver">Ver gabarito</button><button type="button" id="sim-prox" class="prim">Próximo quadro →</button>`
     : `<button type="button" id="sim-salvar" class="prim">${nAp ? `Salvar ${nAp} aposta${nAp > 1 ? "s" : ""}` : "Não apostar neste quadro"}</button>`;
   el.innerHTML = `<h2 style="margin:0 0 4px">Suas apostas neste quadro</h2>
-    <p class="hint" style="margin:0 0 6px">Bata a nossa projeção: clique numa célula do quadro (ou escolha abaixo). A linha começa na ,5 mais perto da nossa justa e anda de 0,5 em 0,5 (− / +; linha inteira devolve no empate). Cada lado paga a odd justa da nossa chance naquela linha, sem margem: apostar sempre no mesmo lado dá ≈ 0, o lucro vem de ler melhor que a projeção. Até 3 apostas de 1 u cada, ou nenhuma. O "seu número" é opcional: mede se a sua estimativa erra menos que a nossa justa.</p>
+    <p class="hint" style="margin:0 0 6px">Bata a nossa projeção: clique numa célula do quadro (ou escolha abaixo). A linha começa na da FD daquele momento (sem FD, na ,5 mais perto da nossa justa) e anda de 0,5 em 0,5 (− / +; linha inteira devolve no empate). Na linha da FD cada lado paga a odd real da FD, com a margem dela: o lucro ali é bater a FD. Nas outras linhas, a odd justa da nossa chance, sem margem. Até 3 apostas de 1 u cada, ou nenhuma. O "seu número" é opcional: mede se a sua estimativa erra menos que a nossa justa.</p>
     ${slots}<div class="sim-acoes">${acoes}<span class="muted">${esc(msg)}</span></div>`;
 }
 
@@ -297,7 +310,7 @@ function salvar() {
     D.apostas.push({
       ...base, id: `${Date.now()}-${i}`, aid: x.aid, nome: j.nome, time: j.time, adv: j.time === g.fora ? g.casa : g.fora,
       k: x.k, lado: x.lado, stake: x.stake, linha, justa: linhaDe(e), p, pre: e.pre, feito: e.feito, deveria: e.deveria, min: j.min, margem: j.margem,
-      palpite: palp != null && isFinite(palp) ? palp : null, final, res, odd, estado, lucro: res === "G" ? x.stake * (odd - 1) : res === "P" ? -x.stake : 0,
+      palpite: palp != null && isFinite(palp) ? palp : null, final, res, odd, fonte: od.fd ? "FD" : "modelo", estado, lucro: res === "G" ? x.stake * (odd - 1) : res === "P" ? -x.stake : 0,
     });
   });
   D.quadros.push({ ...base, n: ap.length });
@@ -346,6 +359,7 @@ const placarDe = (a) => { const v = a.margem ?? 0, x = Math.abs(v); return x <= 
 const justaPre = (a) => { if (a.pre == null) return "sem pré"; const d = a.linha - a.pre; return Math.abs(d) < Math.max(0.5, 0.04 * a.pre) ? "justa ≈ pré" : d > 0 ? "justa acima do pré" : "justa abaixo do pré"; };
 const comJusta = (a) => { const j = justaPre(a); return j === "justa acima do pré" ? (a.lado === "O" ? "Over com a justa subindo" : "Under com a justa subindo") : j === "justa abaixo do pré" ? (a.lado === "U" ? "Under com a justa caindo" : "Over com a justa caindo") : null; };
 const DIMS = [
+  ["Odd paga", (a) => (a.fonte === "FD" ? "FD (real, com margem)" : "modelo (sem margem)"), ["FD (real, com margem)", "modelo (sem margem)"]],
   ["Estatística", (a) => nomeK(a.k), ESTATS.map(([, n]) => n)],
   ["Momento", (a) => MOM[a.momento]?.nome, MOMENTOS.map((m) => m.nome)],
   ["Lado", (a) => (a.lado === "O" ? "Over" : "Under"), ["Over", "Under"]],
