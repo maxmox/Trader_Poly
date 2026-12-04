@@ -93,19 +93,28 @@ export function tempoDe(periodo, relogio) {
 // jogada dele depois da última saída. Entre quartos a ESPN não registra trocas: sem registro no quarto atual, diz que não sabe.
 export function emQuadra(plays, id, titular) {
   // compara pela ordem das jogadas, não pelo relógio: troca e lance livre acontecem no mesmo segundo
-  let entrou = -1, saiu = -1, acao = -1, tEnt = 0, tSai = 0, tAc = 0;
+  // 04/12/2026: `desde` em quadra = ENTRADA (antes, de volta depois de uma saída, era a hora da ÚLTIMA jogada dele: o
+  // "🔄 acabou de voltar" e a saída típica acendiam no meio do trecho — 1.879 momentos "< 2 min" para 582 de verdade).
+  // Sem o evento de troca (volta no começo do quarto), a 1ª jogada depois da saída; noutro quarto, o começo dele.
+  let entrou = -1, saiu = -1, acao = -1, tEnt = 0, tSai = 0, pSai = 0, tAc = 0, tPrim = null, pPrim = 0, tVolta = null, pVolta = 0;
   (plays || []).forEach((p, i) => {
-    const t = tempoDe(p.period?.number ?? 1, p.clock?.displayValue);
+    const per = p.period?.number ?? 1;
+    const t = tempoDe(per, p.clock?.displayValue);
     const ids = (p.participants || []).map((x) => x.athlete?.id);
     if (/substitution/i.test(p.type?.text || "")) {
       if (ids[0] === id) { entrou = i; tEnt = t; }
-      if (ids[1] === id) { saiu = i; tSai = t; }
-    } else if (ids.includes(id)) { acao = i; tAc = t; }
+      if (ids[1] === id) { saiu = i; tSai = t; pSai = per; tVolta = null; }
+    } else if (ids.includes(id)) {
+      acao = i; tAc = t;
+      if (tPrim == null) { tPrim = t; pPrim = per; }
+      if (saiu >= 0 && tVolta == null && t > tSai) { tVolta = t; pVolta = per; }
+    }
   });
-  if (saiu < 0) return { quadra: entrou >= 0 || acao >= 0 || !!titular, desde: tEnt };
+  const inicio = (per, t) => (per > 1 ? Math.min(t, (per - 1) * 720) : 0);
+  if (saiu < 0) return { quadra: entrou >= 0 || acao >= 0 || !!titular, desde: entrou >= 0 ? tEnt : titular || tPrim == null ? 0 : inicio(pPrim, tPrim) };
   // jogada no mesmo segundo da saída não conta como volta (a ESPN lança a troca antes dos lances livres do mesmo lance)
   const voltou = entrou > saiu || (acao > saiu && tAc > tSai);
-  return { quadra: voltou, desde: voltou ? (entrou > acao ? tEnt : tAc) : tSai };
+  return { quadra: voltou, desde: !voltou ? tSai : entrou > saiu ? tEnt : pVolta > pSai ? inicio(pVolta, tVolta) : (tVolta ?? tAc) };
 }
 
 // Placar do time (sigla) menos o do adversário, somando os períodos até `ate`.

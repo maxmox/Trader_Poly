@@ -285,23 +285,36 @@ export function rotacaoInfo(j, rel, agora) {
   if (v.length >= 5 && iqr(v) <= 180) out[agora.quadra ? "sai" : "volta"] = Math.max(0, quantilQ(v, 0.5) - t);
   return out;
 }
+// Fase da rotação para a justa (04/12/2026; espelho base_viva.fase_rotacao): 0 sentou ≤ 1,5 min · 1 volta típica > 1,5 min ·
+// 2 volta típica ≤ 1,5 min · 3 banco sem volta típica · 4 entrou < 2 min · 5 meio do trecho · 6 fim do trecho
+export function faseRotacao(j, rel, agora) {
+  const ri = rotacaoInfo(j, rel, agora);
+  if (!ri) return null;
+  const dur = agora.dur ?? 0;
+  if (!agora.quadra) return dur <= 90 ? 0 : ri.volta == null ? 3 : ri.volta <= 90 ? 2 : 1;
+  if (dur < 120) return 4;
+  const ra = rotacaoAgora(j, rel, agora);
+  return ra?.tipo === "passou" || (ri.sai != null && ri.sai <= 90 && dur >= 180) ? 6 : 5;
+}
 const mmssR = (s) => { const x = Math.max(0, Math.round(s)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")}`; };
 // Momento da rotação × LADO da aposta (04/12/2026, pedido do usuário a partir do Syro: "as casas erram na rotação"; Over de
 // quem está no banco prestes a voltar, Under de quem está no fim do trecho em quadra; nba_pbp/syro/rotacao_regras.py →
 // padroes/rotacao_regras*.md). Reprodução em tempo real contra a FD (180 jogos 06–30/11, EV misto ≥ 6%, odd 30 s depois,
 // mesmos jogos das regras = otimista). Aparece só na célula que já tem sinal (EV ≥ 10% ou regra) e só quando o momento
 // importa. Volta/saída típica = rotacaoInfo (rotação regular, Q1–Q3). "Na mesa" = até 60 s de relógio da troca: só na TV.
+// 04/12 à tarde: números simples remedidos com a justa nova (bloco rotacao_fase) e o tempo em quadra corrigido (emQuadra);
+// P+R/P+A/R+A ainda da justa antiga.
 const ROT_N = {
-  volta: { pts: 0.19, reb: 0.13, ast: 0, tpm: 0.14, pra: 0.30, pr: 0.06, pa: 0.09, ra: 0.36 },
-  voltaTit: { pts: 0.27, reb: 0.20, tpm: 0.22, pra: 0.37 },
-  mesaO: { pts: 0.30, reb: 0.33, ast: 0.21, tpm: 0.24, pra: 0.21, pr: 0.28, pa: 0.57, ra: 0.43 },
-  sentouO: { pts: 0.20, reb: 0.09, ast: 0.14, tpm: 0.12, pra: 0.14, pr: 0.21, pa: 0.31, ra: 0.24 },
-  voltou: { pts: 0.19, reb: 0.23, ast: 0.22, tpm: 0.26, pra: 0.26, pr: 0.31, pa: 0.32, ra: 0.29 },
-  saiO: { pts: -0.22, reb: -0.05, ast: 0.03, tpm: 0.02, pra: -0.05, pr: -0.06, pa: -0.05, ra: 0.12 },
-  fimU: { pts: 0.11, reb: 0.11, ast: 0.19, tpm: 0.03, pra: 0.06, pr: 0.10, pa: 0.08, ra: 0.16 },
-  mesaU: { pts: 0.28, reb: 0.29, ast: 0.33, tpm: 0.12, pra: 0.29, pr: 0.28, pa: 0.32, ra: 0.36 },
-  quadraU: { pts: 0.05, reb: 0.08, ast: 0.09, tpm: 0.06, pra: 0, pr: 0, pa: 0.02, ra: 0.10 },
-  voltaU: { pts: -0.06, reb: 0.04, ast: -0.05, tpm: 0.03, pra: -0.25, pr: -0.09, pa: -0.07, ra: -0.08 },
+  volta: { pts: 0.18, reb: 0.15, ast: 0.05, tpm: 0.07, pra: 0.25, pr: 0.06, pa: 0.09, ra: 0.36 },
+  voltaTit: { pts: 0.25, reb: 0.23, tpm: 0.15, pra: 0.30 },
+  mesaO: { pts: 0.28, reb: 0.32, ast: 0.16, tpm: 0.22, pra: 0.23, pr: 0.28, pa: 0.57, ra: 0.43 },
+  sentouO: { pts: 0.22, reb: 0.07, ast: 0.14, tpm: 0.12, pra: 0.10, pr: 0.21, pa: 0.31, ra: 0.24 },
+  voltou: { pts: 0.12, reb: 0.11, ast: 0.13, tpm: 0.25, pra: 0.14, pr: 0.31, pa: 0.32, ra: 0.29 },
+  saiO: { pts: -0.21, reb: -0.04, ast: 0.04, tpm: 0.02, pra: -0.07, pr: -0.06, pa: -0.05, ra: 0.12 },
+  fimU: { pts: 0.12, reb: 0.10, ast: 0.18, tpm: 0.01, pra: 0.08, pr: 0.10, pa: 0.08, ra: 0.16 },
+  mesaU: { pts: 0.30, reb: 0.31, ast: 0.33, tpm: 0.12, pra: 0.35, pr: 0.28, pa: 0.32, ra: 0.36 },
+  quadraU: { pts: 0.07, reb: 0.09, ast: 0.11, tpm: 0.05, pra: 0.05, pr: 0, pa: 0.02, ra: 0.10 },
+  voltaU: { pts: -0.06, reb: 0.05, ast: -0.07, tpm: -0.02, pra: -0.17, pr: -0.09, pa: -0.07, ra: -0.08 },
 };
 const pctRot = (v) => (v == null ? "?" : Math.abs(v) < 0.025 ? "≈ 0" : `${v > 0 ? "+" : "−"}${Math.round(Math.abs(100 * v))}%`);
 // estado da rotação para o aviso: rotacaoInfo (quadra, dur em s, sai/volta típica) + passou da saída típica (rotacaoAgora)
@@ -324,8 +337,8 @@ export function rotLado(c, lado, k, tit = false) {
         tip = `Over no banco sem volta típica (rotação irregular ou Q4): entrar quando ele for à mesa (${n("mesaO")}); logo que senta rendeu ${n("sentouO")}.`;
       }
     } else if (c.dur < 120) {
-      txt = "🔄 acabou de voltar"; cor = "var(--good)"; forte = true;
-      tip = `Over com EV logo depois de ele entrar (< 2 min): ${n("voltou")}, o melhor momento em quadra.`;
+      txt = "🔄 acabou de voltar"; cor = "var(--good)"; forte = ROT_N.voltou[k] >= 0.10;
+      tip = `Over com EV logo depois de ele entrar (< 2 min): ${n("voltou")} (qualquer momento em quadra rende um pouco menos). A justa já conta que quem acabou de entrar joga mais; com EV baixo (6–10%) aqui o sinal é fraco: a FD também sabe.`;
     } else if (c.passou || (c.sai != null && c.sai <= 90)) {
       txt = "⚠ perto de sentar"; cor = "var(--warn)";
       tip = `Perto da saída típica dele. Se o substituto for à mesa, não entre no Over (${n("saiO")} com o substituto na mesa): espere ele voltar.`;
@@ -338,7 +351,7 @@ export function rotLado(c, lado, k, tit = false) {
     txt = "⚠ vai voltar"; cor = "var(--warn)";
     tip = `Volta típica em ~${mmssR(c.volta)}: evitar o Under. Com ele na mesa o Under rendeu ${n("voltaU")} (só pelo preço, −12% a −25%): a casa sobe a linha quando ele volta.`;
   } else return "";
-  tip += "\n\nTeste de 04/12 (rotacao_regras.py): reprodução em tempo real contra a FD, 180 jogos de 06–30/11, EV misto ≥ 6%, odd da FD 30 s depois. São os jogos em que as regras foram achadas: otimista (espere 1/3–1/2). \"Na mesa\" = até 60 s da troca: só vendo a TV.";
+  tip += "\n\nTeste de 04/12 (rotacao_regras.py, refeito com a justa que conta a fase da rotação): reprodução em tempo real contra a FD, 180 jogos de 06–30/11, EV misto ≥ 6%, odd da FD 30 s depois. São os jogos em que as regras foram achadas: otimista (espere 1/3–1/2). \"Na mesa\" = até 60 s da troca: só vendo a TV.";
   return `<div class="rot-lado${forte ? " forte" : ""}" style="--rc:${cor}" title="${esc(tip)}">${txt}</div>`;
 }
 export function rotacaoChip(r) {
@@ -763,6 +776,16 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
         const tb = po.tb.filter((x) => rel.t >= x).length - 1, ab = po.ab.filter((x) => Math.abs(cal.mg ?? 0) >= x).length - 1;
         const pr = tb >= 0 ? po.p?.[tb]?.[ab] : null, mo = tb >= 0 ? po.m?.[tb]?.[agora.quadra ? 1 : 0]?.[tit] : null;
         if (pr && mo) minResto += pr * mo;
+      }
+      // 04/12/2026 (nba_pbp/justa_rotacao.py, pedido do usuário: levar à justa os achados de rotação do Syro): o modelo de
+      // minutos não sabia há quanto tempo ele está em quadra nem o quanto falta para a volta típica. Fator dos minutos que
+      // faltam por fase (faseRotacao, a mesma do aviso 🔄/🔻) × titular, Q1 4:00 até o fim do Q3, fora das viradas. Base viva
+      // (3 temporadas): titular que acabou de entrar jogava +8,6% do previsto, fim do trecho −0,7% (reserva −4,5%), logo que
+      // senta −3% (reserva −9%), perto da volta +3%. Fora da amostra: erro² dos minutos −0,6 a −1,0%, PRA −0,35 a −0,40%.
+      const rf = c && agora ? cal.tab.rotacao_fase : null;
+      if (rf && rel.t >= rf.t0 && rel.t < rf.t1 && rel.t % 720 !== 0) {
+        const fz = faseRotacao(j, rel, agora), f = fz != null ? rf.f?.[fz]?.[tit] : null;
+        if (f) minResto = Math.min(minResto * f, Math.max(cap, minResto));
       }
     }
   }
