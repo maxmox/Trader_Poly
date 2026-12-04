@@ -302,19 +302,19 @@ const mmssR = (s) => { const x = Math.max(0, Math.round(s)); return `${Math.floo
 // padroes/rotacao_regras*.md). Reprodução em tempo real contra a FD (180 jogos 06–30/11, EV misto ≥ 6%, odd 30 s depois,
 // mesmos jogos das regras = otimista). Aparece só na célula que já tem sinal (EV ≥ 10% ou regra) e só quando o momento
 // importa. Volta/saída típica = rotacaoInfo (rotação regular, Q1–Q3). "Na mesa" = até 60 s de relógio da troca: só na TV.
-// 04/12 à tarde: números simples remedidos com a justa nova (bloco rotacao_fase) e o tempo em quadra corrigido (emQuadra);
-// P+R/P+A/R+A ainda da justa antiga.
+// 04/12 à tarde: números remedidos com a justa nova (bloco rotacao_fase) e o tempo em quadra corrigido (emQuadra); P+R/P+A/R+A
+// na reprodução das combinações (só a justa mista com a FD) com o mesmo código.
 const ROT_N = {
-  volta: { pts: 0.18, reb: 0.15, ast: 0.05, tpm: 0.07, pra: 0.25, pr: 0.06, pa: 0.09, ra: 0.36 },
+  volta: { pts: 0.18, reb: 0.15, ast: 0.05, tpm: 0.07, pra: 0.25, pr: 0.04, pa: 0.14, ra: 0.25 },
   voltaTit: { pts: 0.25, reb: 0.23, tpm: 0.15, pra: 0.30 },
-  mesaO: { pts: 0.28, reb: 0.32, ast: 0.16, tpm: 0.22, pra: 0.23, pr: 0.28, pa: 0.57, ra: 0.43 },
-  sentouO: { pts: 0.22, reb: 0.07, ast: 0.14, tpm: 0.12, pra: 0.10, pr: 0.21, pa: 0.31, ra: 0.24 },
-  voltou: { pts: 0.12, reb: 0.11, ast: 0.13, tpm: 0.25, pra: 0.14, pr: 0.31, pa: 0.32, ra: 0.29 },
-  saiO: { pts: -0.21, reb: -0.04, ast: 0.04, tpm: 0.02, pra: -0.07, pr: -0.06, pa: -0.05, ra: 0.12 },
-  fimU: { pts: 0.12, reb: 0.10, ast: 0.18, tpm: 0.01, pra: 0.08, pr: 0.10, pa: 0.08, ra: 0.16 },
-  mesaU: { pts: 0.30, reb: 0.31, ast: 0.33, tpm: 0.12, pra: 0.35, pr: 0.28, pa: 0.32, ra: 0.36 },
-  quadraU: { pts: 0.07, reb: 0.09, ast: 0.11, tpm: 0.05, pra: 0.05, pr: 0, pa: 0.02, ra: 0.10 },
-  voltaU: { pts: -0.06, reb: 0.05, ast: -0.07, tpm: -0.02, pra: -0.17, pr: -0.09, pa: -0.07, ra: -0.08 },
+  mesaO: { pts: 0.28, reb: 0.32, ast: 0.16, tpm: 0.22, pra: 0.23, pr: 0.23, pa: 0.43, ra: 0.28 },
+  sentouO: { pts: 0.22, reb: 0.07, ast: 0.14, tpm: 0.12, pra: 0.10, pr: 0.15, pa: 0.33, ra: 0.30 },
+  voltou: { pts: 0.12, reb: 0.11, ast: 0.13, tpm: 0.25, pra: 0.14, pr: 0.17, pa: 0.28, ra: 0.21 },
+  saiO: { pts: -0.21, reb: -0.04, ast: 0.04, tpm: 0.02, pra: -0.07, pr: -0.08, pa: -0.06, ra: 0.06 },
+  fimU: { pts: 0.12, reb: 0.10, ast: 0.18, tpm: 0.01, pra: 0.08, pr: 0.10, pa: 0.09, ra: 0.16 },
+  mesaU: { pts: 0.30, reb: 0.31, ast: 0.33, tpm: 0.12, pra: 0.35, pr: 0.28, pa: 0.26, ra: 0.32 },
+  quadraU: { pts: 0.07, reb: 0.09, ast: 0.11, tpm: 0.05, pra: 0.05, pr: 0.02, pa: 0.07, ra: 0.10 },
+  voltaU: { pts: -0.06, reb: 0.05, ast: -0.07, tpm: -0.02, pra: -0.17, pr: -0.06, pa: -0.11, ra: 0.02 },
 };
 const pctRot = (v) => (v == null ? "?" : Math.abs(v) < 0.025 ? "≈ 0" : `${v > 0 ? "+" : "−"}${Math.round(Math.abs(100 * v))}%`);
 // estado da rotação para o aviso: rotacaoInfo (quadra, dur em s, sai/volta típica) + passou da saída típica (rotacaoAgora)
