@@ -950,7 +950,7 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   // aprende 2024-26, testa 2026-27; só nas estatísticas em que ganhou).
   // 04/12/2026: bloco TIRADO da tabela (fora da amostra não acrescentava; log-loss na FD 29/11–03/12 0,6820 → 0,6793 sem
   // ele, com a mistura_fase refeita). O código fica: sem `comeco2` na tabela, c2 = null.
-  const c2 =c && rel.t >= 720 && min >= (cal.tab.comeco2?.min ?? 4) ? cal.tab.comeco2 : null;
+  const c2 = c && rel.t >= 720 && min >= (cal.tab.comeco2?.min ?? 4) ? cal.tab.comeco2 : null;
   if (c2) {
     const fz = c2.fases.filter((x) => rel.t >= x).length;
     for (const k of ["pts", "reb", "ast", "tpm"]) {
