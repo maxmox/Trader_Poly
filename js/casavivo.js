@@ -18,6 +18,10 @@ const ST = { resumos: new Map(), buscado: new Map(), dados: null, mv: null, carr
 // ordem da tabela (12/11/2026, usuário: "ordenar por EV, as de maior EV no topo"): ev (padrão) | dif | nome
 // 03/12/2026 (usuário): todos os jogos numa tabela só, ordenada por EV (ev = o nosso, evm = pelo mercado)
 let ORDEM = (() => { try { return localStorage.getItem("traderpoly.casa.ordem") === "evm" ? "evm" : "ev"; } catch { return "ev"; } })();
+// 03/12/2026 (usuário): mostrar só Over ou só Under pela justa (j), pelo mercado (m) ou pelos dois juntos; null = todos
+let FILTRO = (() => { const l = (v) => (v === "O" || v === "U" ? v : null); try { const f = JSON.parse(localStorage.getItem("traderpoly.casa.filtro") || "{}"); return { j: l(f?.j), m: l(f?.m) }; } catch { return { j: null, m: null }; } })();
+const ladoPos = (evO, evU) => (evO > 0 ? "O" : evU > 0 ? "U" : null); // lado com EV positivo
+const passaFiltro = (it) => (!FILTRO.j || it.fj === FILTRO.j) && (!FILTRO.m || it.fm === FILTRO.m);
 const EV_SUSPEITO = 0.3;
 const evMax = (w) => (w.segura ? -Infinity : Math.max(w.evO ?? -Infinity, w.evU ?? -Infinity)); // em espera (⏸) não disputa o topo
 const evMerc = (w) => (w.segura ? -Infinity : Math.max(w.mk?.evO ?? -Infinity, w.mk?.evU ?? -Infinity));
@@ -359,7 +363,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
       : vivoJ && segura ? `<div class="pc-ev espera" title="${antesLance ? `Esta linha da casa foi capturada às ${hhmm(r.em)}, antes do último lance dele nesta estatística: é a linha de antes do lance (a casa já mexeu ou suspendeu). Sem EV: capture de novo (D).` : `Lance dele há ${ue} s nesta estatística: a casa segura a aposta e a linha ainda vai mexer. Sem EV nos primeiros 30 s.`}">⏸ ${antesLance ? "captura antes do lance" : "espere"}</div>` : "";
     const ch1 = `${r.j.aid}|${r.k}|${r.casa}`;
     const jg = rotulo || multiCasa ? `<small class="cv-sub">${[rotulo, multiCasa ? esc(CASAS[r.casa] || r.casa) : ""].filter(Boolean).join(" · ")}</small>` : "";
-    return { k: ch1, w, html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
+    return { k: ch1, w, fj: segura ? null : ladoPos(evO, evU), fm: segura ? null : ladoPos(mkVale?.evO, mkVale?.evU), html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? ddChip(d.dd, r.j, b, rel, g.id, r.k, ddF ? ddF(r.j.aid, !!b?.starter) : null, { est: est.get(r.j.aid)?.x?.est, quadra: ag ? ag.quadra : null, tit: !!b?.starter, mg: margem(r.j.time), tab: d.cal, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
       <td class="n">${!r.O && !r.U ? `${num(r.L)} <span class="muted">· suspensa</span>` : r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
@@ -381,7 +385,7 @@ function topoAuto() {
 
 const CABECA = `<thead><tr><th>Jogador</th><th class="n">Casa<small>linha · Mais / Menos</small></th><th class="n">Linha justa<small>Painel, agora · − casa</small></th><th class="n">Chance · valor<small>lado de maior EV com a odd da casa</small></th><th class="n" title="Linha principal da DraftKings (DK) e da FanDuel (FD) agora, pelo PropLine: linha · chance do Over sem margem. Embaixo, a chance dessas casas levada à linha da SUA casa (com o que ele já fez e a dispersão dele) e o EV da sua odd por essa chance: verde = EV ≥ 5%. Se a sua casa está atrasada em relação à DK/FD, aparece aqui. Embaixo, a calibração: Over real contra a linha justa × esperado pelo modelo, nesta temporada, em pp: do jogador (nesta estatística, jogo todo), do time dele (mesma estatística, linha DK e placar) e da liga na situação de agora (papel, linha DK, quadra/banco, placar, minuto). Verde = a justa costuma ficar baixa (Over); vermelho = alta (Under); apagado = dentro do acaso. Passe o mouse na célula para os números.">Mercado ao vivo · calibração<small>DK / FD · EV pelo mercado · jog/time/liga (pp)</small></th></tr></thead>`;
 const REGRAS_TXT = `<p class="hint cv-regras">📐 <b>regra +X%</b> = a linha cumpre uma regra refinada que ganhou da FD nas duas metades da temporada (2026-27, 269 jogos; EV ≥ 6% no lado); 🔥 = ROI acima de 27% ou rebotes Over com a calibração dele concordando (+20% no teste, +26% quando forte); ⚠ cal = Over de rebotes, assistências ou PRA com a calibração dele em −10 pp ou menos (no teste rendeu ~0). <b>As regras se sobrepõem</b>: a mesma aposta costuma cumprir mais de uma (ex.: "Q3–Q4 + titular em quadra" e "só no Q4") — os ROIs não se somam, vale o da mais forte. Aqui o EV é com a odd desta casa; o teste foi com a da FD. Passe o mouse no selo para ver cada regra.</p>`;
-const COMO_LER = `<p class="muted">Linha da casa (capturada pelo coletor) × <b>linha justa do Painel agora</b> (o que ele já fez + ritmo × minutos que faltam — o mesmo número da aba Painel). <b>Justa − linha</b>: ▲ azul = justa acima da linha da casa, ▼ laranja = abaixo. Todos os jogos numa tabela só, maior EV no topo. <b>± desvio</b> e <b>chance</b>: ao vivo, o que falta é tratado como contagem com a dispersão própria do jogador (concentrado × tudo-ou-nada, medida nos jogos de 2024-27) — com a mesma projeção, quem é concentrado acerta mais linhas baixas. <b>Antes do jogo</b> a chance vem da odd sem margem da DraftKings (marca "DK"): no teste de 11/11 a nossa dispersão com a linha como média perdeu da DK antes do jogo. EV = chance × odd − 1. Na casa: capture (D) e clique em <b>"Abrir a comparação"</b> (coletor 1.19).</p>
+const COMO_LER = `<p class="muted">Linha da casa (capturada pelo coletor) × <b>linha justa do Painel agora</b> (o que ele já fez + ritmo × minutos que faltam — o mesmo número da aba Painel). <b>Justa − linha</b>: ▲ azul = justa acima da linha da casa, ▼ laranja = abaixo. Todos os jogos numa tabela só, maior EV no topo. <b>Só Over/Under</b>: mostra apenas as linhas com EV positivo naquele lado pela justa, pelo mercado (DK/FD) ou pelos dois; linhas em espera (⏸) ficam de fora enquanto o filtro está ligado. <b>± desvio</b> e <b>chance</b>: ao vivo, o que falta é tratado como contagem com a dispersão própria do jogador (concentrado × tudo-ou-nada, medida nos jogos de 2024-27) — com a mesma projeção, quem é concentrado acerta mais linhas baixas. <b>Antes do jogo</b> a chance vem da odd sem margem da DraftKings (marca "DK"): no teste de 11/11 a nossa dispersão com a linha como média perdeu da DK antes do jogo. EV = chance × odd − 1. Na casa: capture (D) e clique em <b>"Abrir a comparação"</b> (coletor 1.19).</p>
       <p class="muted"><b>Selo dos minutos</b> ao lado do nome (passe o mouse para ver o motivo): <span class="selo-min" style="color:var(--good);border-color:var(--good)">min ✓</span> confiável, <span class="selo-min" style="color:var(--warn);border-color:var(--warn)">min ~</span> atenção, <span class="selo-min n2" style="color:var(--bad);border-color:var(--bad)">min ?</span> incerto (em casos assim ~1 em 5 joga 70% ou menos do previsto): a linha justa depende dos minutos — confira a rotação antes. Linha com minutos incertos não ganha o fundo verde. <b>EV de 30%+</b> também não: ao vivo, contra a linha da casa, quase sempre é informação que falta ao modelo (nas apostas de 10–11/11, com EV a favor o Painel dava 70% de chance em média e acertou 37%) — o Painel não está calibrado contra linhas ao vivo; use para confirmar a sua leitura.</p>`;
 const APELIDO = /[a-z0-9]+$/i;
 // jogo da análise do dia pelo nome que a casa usa no endereço (apelidos dos dois times); pausado não tem linhas para casar
@@ -414,9 +418,11 @@ function jogosTxt(dia, linhas) {
 const cmpOrdem = (a, b) => (ORDEM === "evm" ? evMerc(b.w) - evMerc(a.w) : 0) || evMax(b.w) - evMax(a.w) || Math.abs(b.w.dif) - Math.abs(a.w.dif) || a.k.localeCompare(b.k);
 // tabela única: troca só as linhas que mudaram; a ordem por EV é refeita na hora, menos com o mouse em cima (não foge do dedo)
 function pintar(el, dia, linhas) {
-  const itens = [...ST.partes.values()].flatMap((p) => p.itens).sort(cmpOrdem);
+  const todos = [...ST.partes.values()].flatMap((p) => p.itens);
   const tb = el.querySelector("#cv-corpo"), velhas = new Map([...tb.children].map((x) => [x.dataset.k, x]));
   const parada = tb.matches(":hover"), tp = document.createElement("template");
+  // com o mouse em cima, a linha que deixou de passar no filtro só sai quando o mouse sair
+  const itens = todos.filter((it) => passaFiltro(it) || (parada && velhas.has(it.k))).sort(cmpOrdem);
   const novas = new Map();
   for (const it of itens) {
     let tr = velhas.get(it.k);
@@ -443,6 +449,9 @@ function pintar(el, dia, linhas) {
   const fora = [...ST.partes.values()].flatMap((p) => p.fora);
   poe("#cv-fora", fora.length ? `Sem conta: ${fora.map((w) => `${esc(w.r.j.nome)} ${NOME_K[w.r.k]} (${w.fora})`).join(" · ")}` : "");
   poe("#cv-ordem", `Ordenar por: ${[["ev", "maior EV"], ["evm", "maior EV pelo mercado"]].map(([k, t]) => `<button type="button" class="chip" data-ordem="${k}" aria-pressed="${ORDEM === k}" style="${ORDEM === k ? "background:var(--accent);color:var(--panel);border-color:var(--accent)" : ""}">${t}</button>`).join(" ")}`);
+  poe("#cv-filtro", `Só: ${[["j", "justa", "EV positivo pela linha justa neste lado"], ["m", "mercado", "EV positivo pela DK/FD neste lado (linha que já mexeu depois do último lance dele)"]].map(([q, t, tip]) => [["O", "Over", "--good"], ["U", "Under", "--bad"]].map(([l, n, cor]) => `<button type="button" class="chip" data-filtro="${q}${l}" aria-pressed="${FILTRO[q] === l}" title="${tip}. Clique de novo para tirar; justa e mercado juntos = as duas condições." style="${FILTRO[q] === l ? `background:var(${cor});color:var(--panel);border-color:var(${cor})` : ""}">${n} ${t}</button>`).join(" ")).join(" · ")}`);
+  const nf = FILTRO.j || FILTRO.m ? `${itens.length || "nenhuma"} de ${todos.length} linhas` : "";
+  if (el.querySelector("#cv-n").textContent !== nf) el.querySelector("#cv-n").textContent = nf;
   desenhou();
 }
 const multiDe = (linhas) => `${new Set(linhas.map((r) => r.g.id)).size > 1 ? "j" : ""}${new Set(linhas.map((r) => r.casa)).size > 1 ? "c" : ""}`;
@@ -495,6 +504,7 @@ export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
       ST.html = new Map();
       el.innerHTML = `<section class="panel"><h2>Casa × Painel</h2>
       <p id="cv-topo"></p><div id="cv-jogos" class="chips"></div><div id="cv-info"></div><div id="cv-ordem" class="chips" role="group" aria-label="Ordem"></div>
+      <div class="chips"><span id="cv-filtro" role="group" aria-label="Filtro de lado"></span><span id="cv-n" class="muted"></span></div>
       <div class="tbl-wrap" id="cv-tab"><table class="props-tab campeon-tab">${CABECA}<tbody id="cv-corpo"></tbody></table></div>
       <div id="cv-regra"></div><p class="muted" id="cv-fora"></p>
       <details><summary class="muted">Como ler</summary>${COMO_LER}</details>
@@ -509,6 +519,11 @@ export async function mostrarCasaVivo(el, dia, espn, soCasa = false) {
         else if (b.dataset.ordem) {
           ORDEM = b.dataset.ordem;
           try { localStorage.setItem("traderpoly.casa.ordem", ORDEM); } catch { /* sem armazenamento */ }
+          pintar(el, ST.dia, linhasDaColeta(lerColetas(), ST.dia).linhas);
+        } else if (b.dataset.filtro) {
+          const [q, l] = b.dataset.filtro;
+          FILTRO[q] = FILTRO[q] === l ? null : l;
+          try { localStorage.setItem("traderpoly.casa.filtro", JSON.stringify(FILTRO)); } catch { /* sem armazenamento */ }
           pintar(el, ST.dia, linhasDaColeta(lerColetas(), ST.dia).linhas);
         } else if (b.id === "cv-limpar") {
           e.preventDefault();
