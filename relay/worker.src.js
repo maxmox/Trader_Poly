@@ -361,6 +361,7 @@ const PL_ROTAS = {
   escalacao: { seg: 60, url: `${PL_BASE}/lineups`, compactar: plCompactarEscalacao },
 };
 const plMem = {}; // por isolate: { rota: { em, corpo } }
+const espnMem = new Map(), ESPN_TTL_MS = 5e3; // relay da ESPN: { chave: { em, corpo } } por isolate (04/12/2026)
 let plUso = { dia: "", n: 0, cab: null };
 
 // odds americanas → decimais
@@ -502,14 +503,27 @@ export default {
     if (url.pathname === "/pl/cota") {
       const u = await plContar(env);
       return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, teto_total: +(env.PL_TETO_TOTAL || 22000),
-        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-12-01" });
+        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-12-04" });
     }
 
     const [, host, ...resto] = url.pathname.split("/");
     if (!HOSTS[host]) return json({ erro: "use /data, /gamma, /clob, /teste ou /verificar" }, 404);
     try {
+      // 04/12/2026: ESPN com cache de 5 s por instância (Painel, Celular e Casa × Painel pedem o mesmo placar/resumo a cada
+      // 10 s em várias abas; menos chamadas = menos 403 da ESPN ao Cloudflare, e o site não cai mais direto na ESPN).
+      // Só guarda resposta 200; o "r=" das novas tentativas do site não muda a chave
+      const chave = host === "espn" ? `${resto.join("/")}?${[...url.searchParams].filter(([k]) => k !== "r").map(([k, v]) => `${k}=${v}`).join("&")}` : null;
+      const guardado = chave && espnMem.get(chave);
+      if (guardado && Date.now() - guardado.em < ESPN_TTL_MS) {
+        return new Response(guardado.corpo, { status: 200, headers: { ...CORS, "Content-Type": "application/json", "X-Relay-Cache": "hit" } });
+      }
       const r = await fetch(`${HOSTS[host]}/${resto.join("/")}${url.search}`, { headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" } });
-      return new Response(await r.text(), { status: r.status, headers: { ...CORS, "Content-Type": "application/json" } });
+      const corpo = await r.text();
+      if (chave && r.status === 200) {
+        espnMem.set(chave, { em: Date.now(), corpo });
+        if (espnMem.size > 300) for (const [k, v] of espnMem) if (Date.now() - v.em >= ESPN_TTL_MS) espnMem.delete(k);
+      }
+      return new Response(corpo, { status: r.status, headers: { ...CORS, "Content-Type": "application/json" } });
     } catch (e) {
       return json({ erro: "falha ao alcançar o Polymarket: " + e.message }, 502);
     }
