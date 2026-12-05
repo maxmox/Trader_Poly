@@ -162,7 +162,7 @@ function chanceHtml(ch, evO, evU) {
   const p = over ? ch.over : ch.under, ev = over ? evO : evU;
   if (ev == null) return "–";
   const cor = over ? "var(--sig-o)" : "var(--sig-u)";
-  return `<span style="color:${cor}">${over ? "Mais" : "Menos"} ${Math.round(100 * p)}%</span> · <b style="color:${ev > 0 ? cor : "var(--ink-3)"}">EV ${ev > 0 ? "+" : "−"}${Math.round(Math.abs(100 * ev))}%</b>${ch.dk ? ` <span class="muted" title="antes do jogo a chance vem da odd sem margem da DraftKings">DK</span>` : ""}`;
+  return `<span style="color:${cor}">${over ? "Mais" : "Menos"} ${Math.round(100 * p)}%</span> · <b style="color:${ev > 0 ? cor : "var(--ink-3)"}">EV ${ev > 0 ? "+" : "−"}${Math.round(Math.abs(100 * ev))}%</b>${ch.dk ? ` <span class="muted" title="antes do jogo a chance vem da odd sem margem da DraftKings">DK</span>` : ""}${ch.pl ? ` <span class="muted" title="antes do jogo, sem a linha da DK da análise (P+R, P+A, R+A ou jogador sem linha na ESPN): chance pelo mercado do PropLine (${ch.pl} sem margem, levada à linha da casa)">${ch.pl}</span>` : ""}`;
 }
 
 // Calibração da situação (23/11/2026, pedido do usuário): o jogador classificado agora — titular/reserva, com/sem linha DK,
@@ -286,7 +286,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
     // sem ela (suspensa, velha, lance recente) fica a soma das justas de cada estatística, como antes
     const cbm = vivoJ && r.ks.length === 2 && r.k !== "pra" ? x.combo?.[r.k] : null;
     if (cbm?.justa != null && feito === cbm.feito) { justa = cbm.justa; ch = comboNaLinha(d.cal, r.j.aid, rel.t, cbm, r.L); }
-    const evO = r.O && !ch.semDK ? ch.over * r.O + ch.push - 1 : null, evU = r.U && !ch.semDK ? ch.under * r.U + ch.push - 1 : null;
+    let evO = r.O && !ch.semDK ? ch.over * r.O + ch.push - 1 : null, evU = r.U && !ch.semDK ? ch.under * r.U + ch.push - 1 : null;
     const cb = !antes && ag && (r.ks.length === 1 || r.k === "pra") ? calibSituacao(d.celulas, r.k, !!b?.starter, !!dk, ag.quadra, margem(r.j.time), rel.t, r.j.aid, r.j.time) : null;
     // mercado ao vivo (30/11): chance da DK e da FanDuel levada à linha da casa, com o que ele já fez e a dispersão dele;
     // combinações (P+R, P+A, R+A) com a dispersão da nossa conta (φ = variância ÷ média do que falta)
@@ -307,6 +307,13 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
         const over = m("over"), under = m("under"), push = m("push");
         mk = { livros, over, under, evO: r.O && over != null ? over * r.O + push - 1 : null, evU: r.U && under != null ? under * r.U + push - 1 : null };
       }
+    }
+    // 04/12/2026 (usuário): antes do jogo, sem a linha da DK da análise (a ESPN não tem P+R, P+A, R+A), a chance vem do
+    // mercado do PropLine (DK e FD sem margem levadas à linha da casa: a mesma conta da coluna do mercado)
+    if (antes && ch.semDK && mk?.over != null) {
+      ch = { over: mk.over, under: mk.under, push: (mk.livros.filter((x) => x.cn).reduce((s2, x) => s2 + x.cn.push, 0) / mk.livros.filter((x) => x.cn).length) || 0,
+        dp: ch.dp, pl: mk.livros.filter((x) => x.cn).map((x) => CASAS_MERCADO[x.c]).join("+") };
+      evO = mk.evO; evU = mk.evU;
     }
     const uMs = vivoJ ? Math.max(0, ...(r.k === "pra" ? ["pra"] : r.ks).map((k) => ult?.[String(r.j.aid)]?.[k] || 0)) : 0;
     // 01/12/2026 (usuário, rodada de 30/11): linha da casa capturada ANTES do último lance dele nesta estatística = linha de
