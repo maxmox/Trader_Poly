@@ -28,8 +28,11 @@ async function espn(caminho) {
     try { relay = JSON.parse(localStorage.getItem("traderpoly.cfg") || "{}").relay || relay; } catch { /* padrão */ }
     RELAY = relay.replace(/\/$/, "");
   }
-  const urls = RELAY ? [`${RELAY}/espn${ESPN_NBA}${caminho}`, `${ESPN_DIRETO}${ESPN_NBA}${caminho}`] : [`${ESPN_DIRETO}${ESPN_NBA}${caminho}`];
-  for (const u of urls) {
+  // 04/12/2026: sem cair direto na ESPN quando o relay falha (a ida direta sai pelo IP de casa, o mesmo das rotinas do PC,
+  // e desde 02/12 a ESPN bloqueia esse IP à noite); tenta o relay de novo e, se falhar, fica com o anterior
+  const urls = RELAY ? [`${RELAY}/espn${ESPN_NBA}${caminho}`, `${RELAY}/espn${ESPN_NBA}${caminho}${caminho.includes("?") ? "&" : "?"}r=1`] : [`${ESPN_DIRETO}${ESPN_NBA}${caminho}`];
+  for (const [i, u] of urls.entries()) {
+    if (i) await new Promise((ok) => setTimeout(ok, 800));
     const r = await fetch(u, { cache: "no-store" }).catch(() => null);
     if (r?.ok) {
       const d = await r.json();
