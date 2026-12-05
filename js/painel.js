@@ -1219,19 +1219,15 @@ const Q34 = (s) => s.t >= 1440, TQ = (s) => s.quadra && s.tit, TB = (s) => !s.qu
 // depois, regra ACESA 30 s na mesma linha antes de valer (FIRME_S); 180 jogos de 06–30/11, metades antes/depois de 18/11.
 // São os mesmos jogos em que as regras foram achadas: ainda otimista. Saíram os Under e o PRA (≈ 0 na reprodução) e a
 // "calibração concorda, forte" (não medida na reprodução). Sem esperar os 30 s as mesmas regras davam a metade disso.
+// 05/12/2026 (validação para a frente, 24 jogos de 01–04/12, nba_pbp/validar_regras_fd.py; ok do usuário): SAÍRAM as de
+// assistências Over (todas ≈ 0 ou negativas: −12% / −3% com a tabela atual / a de 30/11), 3PM Over fora do Q4 (−7% / −16%)
+// e R+A Under (+0% / +3%). Combinações Over seguraram (+19% / +22%); rebotes com a calibração concordando +20% / +15%.
 export const REGRAS_FD = [
-  { k: "ast", lado: "O", nome: "Q3–Q4 + titular em quadra", roi: 0.17, n: 372, m: [0.09, 0.24], c: (s) => Q34(s) && TQ(s) },
-  { k: "ast", lado: "O", nome: "ritmo quente + titular em quadra", roi: 0.27, n: 239, m: [0.15, 0.36], c: (s) => s.ritmo >= 1.3 && TQ(s) },
-  { k: "ast", lado: "O", nome: "só no Q4", roi: 0.17, n: 240, m: [0.18, 0.16], c: (s) => s.t >= 2160 },
-  { k: "ast", lado: "O", nome: "EV ≥ 15%", roi: 0.26, n: 287, m: [0.32, 0.20], c: (s) => s.ev >= 0.15 },
-  { k: "ast", lado: "O", nome: "falta ≤ 1,5 para a linha", roi: 0.20, n: 529, m: [0.16, 0.23], c: (s) => s.L - s.feito <= 1.5 },
   { k: "reb", lado: "O", nome: "ritmo quente + titular em quadra", roi: 0.21, n: 237, m: [0.34, 0.10], c: (s) => s.ritmo >= 1.3 && TQ(s) },
   { k: "reb", lado: "O", nome: "ritmo quente (≥ 1,3)", roi: 0.13, n: 311, m: [0.22, 0.05], c: (s) => s.ritmo >= 1.3 },
   { k: "reb", lado: "O", nome: "Q3–Q4 + está pontuando", roi: 0.10, n: 512, m: [0.16, 0.04], c: (s) => Q34(s) && s.rpts >= 0.7 },
   // calibração dele (o ±X pp ao lado da justa) concordando com o Over (30/11, estrategias_calibracao.py). Selo de fogo a pedido do usuário.
   { k: "reb", lado: "O", nome: "calibração dele concorda (≥ +3 pp)", roi: 0.15, n: 571, m: [0.23, 0.08], fogo: true, c: (s) => s.cal >= 0.03 },
-  { k: "tpm", lado: "O", nome: "fora do Q4 + odd 2,20–2,99", roi: 0.08, n: 453, m: [0.04, 0.11], c: (s) => s.t < 2160 && s.odd >= 2.2 && s.odd < 3 },
-  { k: "tpm", lado: "O", nome: "fora do Q4", roi: 0.06, n: 593, m: [0.05, 0.08], c: (s) => s.t < 2160 },
   { k: "pts", lado: "O", nome: "titular no banco + Q3–Q4", roi: 0.34, n: 178, m: [0.23, 0.44], c: (s) => TB(s) && Q34(s) },
   { k: "pts", lado: "O", nome: "titular no banco", roi: 0.29, n: 323, m: [0.21, 0.37], c: TB },
   // P+R, P+A e R+A (01/12/2026, pedido do usuário; combo_fd.py replay): EV pela justa MISTA da combinação com a linha da FD
@@ -1251,7 +1247,6 @@ export const REGRAS_FD = [
   { k: "ra", lado: "O", nome: "falta ≤ 2,5 para a linha", roi: 0.23, n: 227, m: [0.25, 0.22], c: (s) => s.L - s.feito <= 2.5 },
   { k: "ra", lado: "O", nome: "titular no banco", roi: 0.22, n: 242, m: [0.27, 0.18], c: TB },
   { k: "ra", lado: "O", nome: "EV ≥ 6%", roi: 0.185, n: 395, m: [0.19, 0.18], c: () => true },
-  { k: "ra", lado: "U", nome: "EV ≥ 6%", roi: 0.10, n: 617, m: [0.12, 0.09], c: () => true },
 ];
 export const ROI_FORTE = 0.27;
 // regra só vale depois de ficar acesa FIRME_S segundos seguidos na mesma linha e no mesmo lado (ao vivo; no simulador o
