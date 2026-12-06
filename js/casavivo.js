@@ -9,7 +9,7 @@ import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
 import { NOMES, mercadoVivo, linhasDoJogo, semMargemLinha, chanceNaLinha, erroMercado, CASAS_MERCADO, ultimosLances } from "./mercado.js";
 import { coletasAuto, abasAuto, casaAutoInstalada, ligarCasaAuto, mudancas, desenhou, medida, SEM_SINAL_MS, AUTO, pausado, temPausa, alternarPausa, lerSo, lerTodos } from "./casaauto.js";
-import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, rotCtx, rotLado, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, espacoFD, espacoBadge, FIRME_S } from "./painel.js";
+import { ESTATS, relogio, lerBox, estimar, ajusteQ4, minEspDe, sinaisJogo, agoraDe, placarProj, estrelasDe, quentesDoJogo, chanceLinha, chanceLinhaPre, confMin, seloMin, matchupChip, cacaChip, horaAnalise, rotacaoInfo, rotacaoAgora, rotCtx, rotLado, rotVivo, rotBarra, rotClasse, tabelasPainel, calJog, calJogOnde, handicapTime, misturarEst, comboNaLinha, nivelEV, regrasFD, regraBadge, ritmoRegra, calRegra, espacoFD, espacoBadge, FIRME_S } from "./painel.js";
 
 const DE_TIPO = { points: ["pts"], rebounds: ["reb"], assists: ["ast"], threes: ["tpm"], pra: ["pra"], pa: ["pts", "ast"], pr: ["pts", "reb"], ra: ["reb", "ast"] };
 const NOME_K = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", tpm: "Cestas de 3", pra: "PRA", pa: "P+A", pr: "P+R", ra: "R+A" };
@@ -129,17 +129,6 @@ setInterval(() => {
 
 export function limparDadosCasa() { ST.dados = null; }
 
-// 21/11/2026 (pedido do usuário, discreto): em quadra/banco há quanto tempo e a rotação típica (mesma conta da lateral do
-// Painel): "sai ~X" / "volta ~X" só com rotação regular; ⚠ passou da saída típica (vermelho); saída em até 2 min (amarelo)
-const mmss = (s) => { const x = Math.max(0, Math.round(s)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")}`; };
-function rotTexto(j, rel, ag) {
-  const ri = rotacaoInfo(j, rel, ag), ra = rotacaoAgora(j, rel, ag);
-  let t = ag.quadra ? `em quadra há ${mmss(ag.dur)}` : `banco há ${mmss(ag.dur)}`;
-  if (ag.quadra && ra?.tipo === "passou") return `<span style="color:var(--bad)">${t} · ⚠ +${mmss(ra.s)} além do normal</span>`;
-  if (ag.quadra && ri?.sai != null) t += ` · sai ~${mmss(ri.sai)}`;
-  if (!ag.quadra && ri?.volta != null) t += ` · volta ~${mmss(ri.volta)}`;
-  return ra?.tipo === "prestes" ? `<span style="color:var(--warn)">${t}</span>` : t;
-}
 async function carregarDados() {
   if (ST.dados) return ST.dados;
   const ler = (u) => (u.includes("/-.json") ? Promise.resolve({}) : fetch(u, { cache: "no-cache" }).then((r) => r.json()).catch(() => ({}))); // insights antigos desligados (11/11)
@@ -258,7 +247,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
     const ag = agoraDe(s?.plays || [], j.aid, b, rel, st);
     const x = estimar(j, b, rel, ajusteQ4(minEspDe(j), margem(j.time), rel, d.pol?.times?.[j.time]), ag, { tab: d.cal, pm: placarProj(g, j.time, margem(j.time), rel), mg: margem(j.time), h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
     if (vivoJ) misturarEst(d.cal, x, j, b, rel, ag, margem(j.time), mkJ?.j?.[j.aid], ult, agoraMs);
-    est.set(j.aid, { b, ag, x });
+    est.set(j.aid, { b, ag, x, rv: vivoJ ? rotVivo(j, rel, ag, s?.plays || [], b) : null });
   }
   let sinais = [];
   try { sinais = sinaisJogo(g, s, d); } catch { /* sem sinais */ }
@@ -328,10 +317,10 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
   const fora = rows.filter((w) => w.fora);
   const itens = ok.map((w) => {
     const { r, feito, justa, dif, sn, ch, evO, evU, cb, mk, cbm, uMs, ue, antesLance, hold, segura } = w;
-    const { b, ag } = est.get(r.j.aid);
+    const { b, ag, rv } = est.get(r.j.aid);
     const dot = ag ? `<span class="dot${ag.quadra ? " on" : ""}" title="${ag.quadra ? "em quadra" : "no banco"}"></span>` : "";
     const naoEntrou = b && !b.min && !ag?.quadra;
-    const sub = b ? `<small class="cv-sub">tem <b>${num(feito, 0)}</b>${naoEntrou ? " · ainda não entrou" : ag ? ` · ${rotTexto(r.j, rel, ag)}` : ""}</small>` : "";
+    const sub = b ? `<small class="cv-sub">tem <b>${num(feito, 0)}</b>${naoEntrou && !rv?.chave ? " · ainda não entrou" : ""}</small>${rv && !(naoEntrou && !rv.chave) ? `<small class="cv-sub cv-rv">${rotBarra(rv, r.j.nome)}</small>` : ""}` : "";
     const cor = dif > 0 ? "var(--sig-o)" : "var(--sig-u)";
     const sinal = sn ? ` <span title="sinal do Painel: alvo ${num(justa + sn.uj)}" style="color:${sn.ef > 0 ? "var(--sig-o)" : "var(--sig-u)"}">${sn.ef > 0 ? "↑" : "↓"} alvo ${num(justa + sn.uj)}</span>` : "";
     // minutos incertos (12/11, feedback do usuário: Jarace Walker): sem fundo verde, e o aviso fica na linha
@@ -364,7 +353,7 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
     const lc = segura ? null : ladoConcorda(evO, evU, mkVale);
     const t0c = concorda(`${r.j.aid}|${r.k}|${r.casa}`, r.L, lc, agoraMs), segC = t0c ? (agoraMs - t0c) / 1000 : 0;
     const concTxt = lc ? `<small class="cv-conc-t" title="A linha justa e o mercado (DK/FD) dão EV positivo no mesmo lado há este tempo, na mesma linha. A cor fica cheia depois de ${FIRME_S} s: gatilho que dura menos costuma perder.">${lc === "O" ? "Over" : "Under"}: justa + mercado · <b class="cv-cont" data-t0="${t0c}">${contTxt(segC)}</b></small>` : "";
-    const cls = [lc ? `cv-conc${lc === "U" ? " cv-conc-u" : ""}${segC >= FIRME_S ? " cv-firme" : ""}` : "", hold ? "cv-hold" : "", cm?.n === 2 ? "min-incerto" : ""].filter(Boolean).join(" ");
+    const cls = [lc ? `cv-conc${lc === "U" ? " cv-conc-u" : ""}${segC >= FIRME_S ? " cv-firme" : ""}` : "", hold ? "cv-hold" : "", cm?.n === 2 ? "min-incerto" : "", rotClasse(rv).trim()].filter(Boolean).join(" ");
     const evTxt = `${ladoO ? "Over" : "Under"} ${evm >= 0 ? "+" : "−"}${Math.round(Math.abs(100 * evm))}%`;
     const corEv = ladoO ? "var(--good)" : "var(--bad)";
     const evBadge = nivel ? `<div class="pc-ev n${nivel}${ladoO ? "" : " nv"}" style="--evc:${corEv}" title="${ladoO ? "" : "Under: no teste contra a FD o EV do Under não se confirmou (≈ 0); o Over sim. "}EV real pela justa mista com a odd desta casa.">${nivel === 3 ? "★ " : ""}${evTxt}</div>`

@@ -859,3 +859,40 @@ button.prim:hover { color: var(--panel); filter: brightness(1.1); }
 .rot-lado.forte { display: inline-block; font-weight: 700; border: 1px solid var(--rc); border-radius: 9px; padding: 0 6px; background: color-mix(in srgb, var(--rc) 14%, transparent); }
 .rit-esp { font-size: 10px; font-weight: 500; color: color-mix(in srgb, var(--good) 75%, var(--ink-3)); line-height: 1.3; white-space: nowrap; cursor: help; margin-top: 2px; }
 .rit-esp.fraco { color: var(--ink-3); }
+
+/* Rotação na tela (06/12/2026): barra por jogador (tempo no estado + janela típica de saída/volta), momento-chave
+   (verde = perto de VOLTAR, âmbar = perto de sair, vermelho = passou do normal) no Painel, na lateral, no Casa × Painel
+   e no radar de todos os jogos */
+.rv { --rc: var(--ink-3); --jc: var(--accent); display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; font: 11px/1.4 var(--mono); color: var(--ink-3); white-space: nowrap; vertical-align: middle; cursor: help; }
+.rv.q { --rc: var(--ink-2); }
+.rv b { font-weight: 700; color: var(--ink-2); }
+.rv small { font-size: 11px; }
+.rv-bar { position: relative; display: inline-block; flex: none; width: 54px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.rv-bar > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--rc); }
+.rv-bar > em { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--jc) 45%, transparent); }
+.rv-volta { --rc: var(--good); --jc: var(--good); }
+.rv-sai { --rc: var(--warn); --jc: var(--warn); }
+.rv-passou { --rc: var(--bad); --jc: var(--bad); }
+.rv-volta, .rv-sai, .rv-passou { color: var(--rc); }
+.rv.rv-volta :is(b, small), .rv.rv-sai :is(b, small), .rv.rv-passou :is(b, small) { color: var(--rc) !important; font-weight: 800; }
+.rv :is(b, small) { margin: 0 !important; }
+.campeon-tab small.cv-rv { display: block; margin-top: 2px; }
+.rv-l-v { color: var(--good); } .rv-l-s { color: var(--warn); }
+tr.rk-volta { --rk: var(--good); } tr.rk-sai { --rk: var(--warn); } tr.rk-passou { --rk: var(--bad); }
+table.painel tr[class*="rk-"] td.pj, .campeon-tab tr[class*="rk-"] td:first-child { background: color-mix(in srgb, var(--rk) 13%, var(--panel)); box-shadow: inset 4px 0 0 var(--rk); }
+table.painel tr.min-incerto[class*="rk-"] td.pj, .campeon-tab tr.min-incerto[class*="rk-"] td:first-child { box-shadow: inset 4px 0 0 var(--rk), inset 7px 0 0 var(--bad); }
+.rail-l > .rv { margin: 0 0 0 auto; }
+.rail-l[class*="rk-"], .rr-l[class*="rk-"] { background: color-mix(in srgb, var(--rk) 13%, transparent); border-radius: 6px; }
+.rail-l.rk-volta, .rr-l.rk-volta { --rk: var(--good); } .rail-l.rk-sai, .rr-l.rk-sai { --rk: var(--warn); } .rail-l.rk-passou, .rr-l.rk-passou { --rk: var(--bad); }
+.rail-l[class*="rk-"] { padding: 2px 4px; margin: 1px -4px; }
+.rr-wrap { margin: 12px 0 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.rr-wrap .rail-sub { margin-top: 6px; }
+button.rr-l { display: flex; align-items: center; gap: 6px; width: 100%; margin: 1px 0; padding: 3px 4px; border: 0; border-radius: 6px; background: none; font-size: 12.5px; font-weight: 400; color: var(--ink); text-align: left; }
+button.rr-l:hover { color: var(--ink); background: var(--accent-soft); }
+button.rr-l.sel { box-shadow: inset 0 0 0 1px var(--line); }
+.rr-l > small { flex: none; width: 30px; color: var(--ink-3); font: 10.5px var(--mono); }
+.rr-l > span:not(.rv):not(.rv-bar) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-l > .rv { margin: 0; }
+.rr-vazio { font-size: 12px; margin: 4px 0; }
+.rot-agora button.rr-l { width: auto; display: inline-flex; }
+table.painel td.pj .pj-sub > .rv { margin-left: 6px; }

@@ -3,7 +3,7 @@
 // Atualiza a cada 10 s (30 s até 30/11/2026) pelo box score da ESPN. Base: linha da DraftKings da análise do dia (sem linha: projeção do
 // Edgely) ÷ minutos projetados. Estimativa simples e NÃO calibrada contra linhas ao vivo.
 import { esc } from "./formato.js";
-import { contarAte, emQuadra, segundosPorPeriodo, tempoDe } from "./jogada.js";
+import { contarAte, emQuadra, segundosPorPeriodo, tempoDe, trechosHoje } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, linhaParada, PARADA_S, justaMista } from "./mercado.js";
 
@@ -360,6 +360,141 @@ export function rotacaoChip(r) {
     : r.tipo === "passou" ? [`⚠ +${mmssR(r.s)} além do normal`, "var(--bad)", `já passou ${mmssR(r.s)} da saída típica dele neste trecho; em rotações assim ~${r.chance}% sentam nos 2,5 min seguintes`]
     : [`🪑 sentou há ${mmssR(r.s)}${r.volta != null ? ` · volta ~${mmssR(r.volta)}` : ""}`, "var(--accent)", `no banco há ${mmssR(r.s)}${r.volta != null ? `; volta típica em ~${mmssR(r.volta)}` : "; volta irregular"}`];
   return ` <span class="rot-chip${r.forte ? " forte" : ""}" style="color:${cor};border-color:${cor}" title="${esc(tip)}">${txt}</span>`;
+}
+
+// ---------- Rotação na tela (06/12/2026, pedido do usuário: "é muito fácil perder a rotação de um jogador com 20 e poucos
+// em quadra"; teste nba_pbp/syro/rot_casa_vis.py → padroes/rot_casa_visual.html, FD 327 jogos/DK 218): no último minuto de
+// jogo antes de ele VOLTAR do banco o Over sai a preço justo e a margem vai toda para o Under (FD banco ≥ 5 min Over +0,2% /
+// Under −12%; banco < 5 Over +7% / Under −19%; Q3 +13%, Q4 parelho +13%) × Over cego no banco −10% e em quadra −5%;
+// assim que ele entra a casa corrige (−5%). Por jogador: há quanto tempo em quadra / no banco (banco ACUMULADO: entrada
+// < 2 min não zera), a janela típica de saída/volta (quartis dos jogos anteriores no mesmo instante e no mesmo estado,
+// a mesma busca de rotacaoInfo, também no Q4 e com rotação irregular) e o momento-chave:
+//   volta  = no banco há 1:30+, volta típica ≤ 1:30 (regular) ou 3/4 dos jogos parecidos já voltaram em ≤ 2 min; jogos
+//            parecidos no banco = no banco agora há tempo parecido (−1 a +3 min do de hoje)
+//   sai    = em quadra há 2+ min, saída típica ≤ 1:30 (regular) ou 3/4 já saíram em ≤ 2 min
+//   passou = passou 1+ min da saída típica dos trechos que começaram no mesmo horário (±3 min, regular)
+//   sentou (≤ 1:30 no banco) / entrou (< 2 min em quadra) = só informativo
+const CAMEO_S = 120;
+export function rotVivo(j, rel, ag, plays, b) {
+  if (!ag || rel.fim || rel.p < 1 || rel.p > 4) return null;
+  const t = rel.t, dur = ag.dur ?? 0;
+  const o = { quadra: !!ag.quadra, dur, acc: dur, cam: 0, nunca: false, lo: null, med: null, hi: null, n: 0, regular: false, passou: 0, tipico: null, fase: null };
+  if (!ag.quadra && plays) {
+    const tr = trechosHoje(plays, String(j.aid), { p: rel.p, resta: 720 * rel.p - t }, !!b?.starter).filter(([, c]) => c <= t + 1);
+    let ini = 0, iu = -1;
+    tr.forEach(([a, c], i) => { if (c - a >= CAMEO_S) { ini = c; iu = i; } });
+    const cams = tr.filter(([a], i) => i > iu && a >= ini);
+    o.acc = Math.max(dur, t - ini - cams.reduce((s, [a, c]) => s + (c - a), 0));
+    o.cam = cams.length;
+    o.nunca = !tr.length && !(b?.min > 0);
+  }
+  const hist = j?.rotacao?.hist;
+  const iqr = (v) => quantilQ(v, 0.75) - quantilQ(v, 0.25);
+  if (hist?.length >= 5) {
+    const v = [], E0 = [], ini = t - dur;
+    for (const h of hist) {
+      if (ag.quadra) {
+        for (let i = 0; i + 1 < h.length; i += 2) if (h[i] <= t && t < h[i + 1] && Math.abs(t - h[i] - dur) <= 180) { v.push(h[i + 1]); break; }
+        for (let i = 0; i + 1 < h.length; i += 2) if (Math.abs(h[i] - ini) <= 180) E0.push(h[i + 1] - h[i]);
+      } else {
+        const [qd, d] = estadoH(h, t);
+        if (qd || d + 60 < dur || d > dur + 180) continue; // no banco há tempo parecido (−1 a +3 min)
+        for (let i = 0; i + 1 < h.length; i += 2) if (h[i] > t) { v.push(h[i]); break; }
+      }
+    }
+    if (v.length >= 4) {
+      o.n = v.length;
+      o.lo = Math.max(0, quantilQ(v, 0.25) - t); o.med = Math.max(0, quantilQ(v, 0.5) - t); o.hi = Math.max(0, quantilQ(v, 0.75) - t);
+      o.regular = v.length >= 5 && iqr(v) <= 180;
+    }
+    if (E0.length >= 5) {
+      o.tipico = quantilQ(E0, 0.5);
+      if (iqr(E0) <= 180 && dur - o.tipico >= 60) o.passou = dur - o.tipico;
+    }
+  }
+  const perto = o.med != null && ((o.regular && o.med <= 90) || o.hi <= 120);
+  if (ag.quadra) o.fase = o.passou ? "passou" : dur >= 120 && perto ? "sai" : dur < 120 ? "entrou" : null;
+  else o.fase = o.nunca ? null : dur <= 90 ? "sentou" : perto ? "volta" : null;
+  o.chave = o.fase === "volta" || o.fase === "sai" || o.fase === "passou";
+  return o;
+}
+// regular: "~X"; irregular: "~X?" se a janela (quartis) cabe em 4 min, senão "X–Y" (o title traz os quartis)
+const rvJanela = (rv, verbo) => (rv.med == null ? "" : rv.regular ? `${verbo} ~${mmssR(rv.med)}` : rv.hi - rv.lo <= 240 ? `${verbo} ${mmssR(rv.lo)}–${mmssR(rv.hi)}` : `${verbo} ~${mmssR(rv.med)}?`);
+// texto completo (title) da rotação: o que é e o que o teste diz daquele momento
+function rvDica(rv, nome) {
+  const L = [];
+  if (rv.quadra) {
+    L.push(`${nome}: em quadra há ${mmssR(rv.dur)}.`);
+    if (rv.tipico != null) L.push(`Trechos dele que começaram neste horário (±3 min): duram ~${mmssR(rv.tipico)}${rv.passou ? ` — já passou ${mmssR(rv.passou)}` : ""}.`);
+    if (rv.med != null) L.push(`Saída típica (jogos em que ele estava em quadra agora, há tempo parecido; ${rv.n} jogos): ${rv.regular ? `~${mmssR(rv.med)} (regular)` : `entre ${mmssR(rv.lo)} e ${mmssR(rv.hi)} (irregular)`}.`);
+    if (rv.chave) L.push("\nMomento: fim do trecho. Com o substituto na mesa e produção BAIXA no trecho, Under FD +7% / DK +11% (sem linha velha); com produção alta o Under perde (FD −9%). Over com o substituto na mesa: evitar, espere a volta.");
+  } else {
+    L.push(`${nome}: ${rv.nunca ? `ainda não entrou (${mmssR(rv.dur)} de jogo)` : `no banco há ${mmssR(rv.dur)}`}${rv.cam ? `; banco acumulado ${mmssR(rv.acc)} (${rv.cam} entrada${rv.cam > 1 ? "s" : ""} curta${rv.cam > 1 ? "s" : ""} < 2 min no meio não zera${rv.cam > 1 ? "m" : ""})` : ""}.`);
+    if (rv.med != null) L.push(`Volta típica (jogos em que ele estava no banco agora, há tempo parecido; ${rv.n} jogos): ${rv.regular ? `~${mmssR(rv.med)} (regular)` : `entre ${mmssR(rv.lo)} e ${mmssR(rv.hi)} (irregular)`}.`);
+    else L.push("Sem volta típica (poucos jogos parecidos).");
+    L.push(rv.fase === "volta" || rv.fase == null
+      ? `\nA VOLTA é o momento do Over: no último minuto antes de ele entrar (na TV: levantando / na mesa) o Over sai a preço justo e a margem vai toda para o Under — ${rv.acc >= 300 ? "banco ≥ 5 min: Over FD +0,2% / Under −12%" : "banco < 5 min: Over FD +7% / Under −19% (Q3 +13%, Q4 parelho +13%)"}. Longe da volta o Over cego no banco perde −10 a −15%; depois que ele entra, −5% (a casa corrige).`
+      : "\nAcabou de sentar: o pior momento para o Over (a casa tira mais forte nos 2 primeiros min e ele ainda demora).");
+  }
+  L.push("\nTeste: nba_pbp/padroes/rot_casa_visual.html (aposta cega, odd real 30 s depois, 20/10–05/12).");
+  return L.join(" ");
+}
+// barra compacta: tempo no estado (cheio) e janela típica de saída/volta (faixa); cor no momento-chave
+export function rotBarra(rv, nome = "") {
+  if (!rv) return "";
+  const d = rv.quadra ? rv.dur : rv.acc, off = d - rv.dur; // janela medida a partir da última troca
+  const ate = rv.hi != null ? off + rv.dur + Math.min(rv.hi, rv.lo + 240) : 0; // janela larga (irregular) não espreme a barra
+  const S = Math.max(ate, d * 1.25, d + 60);
+  const pc = (x) => Math.max(0, Math.min(100, (100 * x) / S)).toFixed(1);
+  const jan = rv.hi != null ? `<em style="left:${pc(off + rv.dur + rv.lo)}%;width:${Math.max(3, Math.min(100 - pc(off + rv.dur + rv.lo), pc(rv.hi - rv.lo)))}%"></em>` : "";
+  const cls = `rv ${rv.quadra ? "q" : "b"}${rv.fase ? ` rv-${rv.fase}` : ""}`;
+  const txt = rv.quadra
+    ? (rv.passou ? `+${mmssR(rv.passou)} do normal` : rvJanela(rv, "sai"))
+    : rv.nunca ? (rv.med != null ? rvJanela(rv, "entra") : "não entrou") : rvJanela(rv, "volta");
+  const ic = rv.quadra ? "▶" : rv.nunca ? "·" : "⏸";
+  return `<span class="${cls}" title="${esc(rvDica(rv, nome))}"><b>${ic} ${rv.nunca ? "—" : mmssR(d)}${!rv.quadra && rv.cam ? "*" : ""}</b><span class="rv-bar">${jan}<span style="width:${pc(d)}%"></span></span>${txt ? `<small>${txt}</small>` : ""}</span>`;
+}
+export const rotClasse = (rv) => (rv?.chave ? ` rk-${rv.fase === "volta" ? "volta" : rv.fase === "passou" ? "passou" : "sai"}` : "");
+const ROT_LEGENDA = "▶ em quadra · ⏸ no banco (* = acumulado: entrada < 2 min não zera) · faixa = quando ele costuma sair/voltar · <b class=\"rv-l-v\">verde</b> = perto de VOLTAR (momento do Over) · <b class=\"rv-l-s\">âmbar</b> = perto de sair · vermelho = passou do normal. Passe o mouse para os detalhes.";
+// ---------- Radar da rotação em todos os jogos ao vivo (06/12/2026): quem está perto de VOLTAR ou de SAIR agora, em todos
+// os jogos. O summary dos outros jogos é buscado em segundo plano a cada 30 s (só com a aba visível, como o Painel) e
+// entra no redesenho seguinte (10 s).
+const RADAR = { sums: {}, buscando: new Set() };
+const RADAR_S = 30e3;
+function radarJogo(g, s) {
+  const st = s?.header?.competitions?.[0]?.status;
+  if (st?.type?.state !== "in") return [];
+  const rel = relogio(st), box = lerBox(s), plays = s?.plays || [];
+  const out = [];
+  for (const j of g.jogadores || []) {
+    const b = box[j.aid];
+    if (!b || b.dnp || minEspDe(j) < 10) continue;
+    const rv = rotVivo(j, rel, agoraDe(plays, j.aid, b, rel, st), plays, b);
+    if (rv?.chave) out.push({ g, j, rv });
+  }
+  return out;
+}
+function radarRotacao(dia, espn, gSel, sumSel, sb = PAINEL.sb) {
+  const ev = Object.fromEntries((sb?.events || []).map((e) => [e.id, e]));
+  const agora = Date.now(), lista = [];
+  for (const g of dia.jogos || []) {
+    if (g.id === gSel?.id) { if (sumSel) lista.push(...radarJogo(g, sumSel)); continue; }
+    if (ev[g.id]?.competitions?.[0]?.status?.type?.state !== "in") continue;
+    const c = RADAR.sums[g.id];
+    if (c) lista.push(...radarJogo(g, c.s));
+    if ((!c || agora - c.em > RADAR_S) && !RADAR.buscando.has(g.id)) {
+      RADAR.buscando.add(g.id);
+      espn(`/summary?event=${g.id}`).then((s) => { RADAR.sums[g.id] = { s, em: Date.now() }; }).catch(() => null).finally(() => RADAR.buscando.delete(g.id));
+    }
+  }
+  const urg = (rv) => (rv.quadra && rv.passou ? -rv.passou : rv.med ?? 9e3);
+  lista.sort((a, c) => (a.rv.quadra - c.rv.quadra) || urg(a.rv) - urg(c.rv));
+  const item = ({ g, j, rv }) => `<button type="button" class="rr-l${rotClasse(rv)}${g.id === gSel?.id ? " sel" : ""}" data-jogo="${esc(g.id)}" title="abrir ${esc(g.fora)} @ ${esc(g.casa)}"><small>${esc(j.time)}</small><span>${nomeCurto(j.nome)}</span>${rotBarra(rv, j.nome)}</button>`;
+  const v = lista.filter((x) => !x.rv.quadra), q = lista.filter((x) => x.rv.quadra);
+  const rail = `<div class="rr-wrap"><div class="rail-tit">Rotação · todos os jogos</div>${lista.length ? `${v.length ? `<div class="rail-sub muted">vão voltar</div>${v.slice(0, 10).map(item).join("")}` : ""}${q.length ? `<div class="rail-sub muted">vão sair</div>${q.slice(0, 10).map(item).join("")}` : ""}`
+    : '<p class="muted rr-vazio">ninguém perto de voltar ou de sair agora</p>'}</div>`;
+  const faixa = lista.length ? `<div class="rot-agora"><small class="muted">rotação</small> ${lista.slice(0, 10).map(item).join("")}</div>` : "";
+  return { rail, faixa };
 }
 
 // P(começa o quarto seguinte) na virada (23/11/2026, nba_pbp/minutagem_viva.py → calibra_justa.json `viradas`): nos jogos
@@ -1506,8 +1641,8 @@ function celQuarto(real, esp, q, rel) {
 }
 
 // chips ao lado do nome (rotação, marcador, double-double, hierarquia): o mesmo no quadro do Painel e na aba Celular
-export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, mg, ch, hv }, rel) {
-  return `${rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}`;
+export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, rv, mg, ch, hv }, rel) {
+  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}`;
 }
 
 function tabelaTime(sigla, linhas, semBase, rel) {
@@ -1524,7 +1659,8 @@ function tabelaTime(sigla, linhas, semBase, rel) {
     const minCor = !b || x.minAgora < 3 ? "var(--ink)" : md >= 3 ? COR_O : md <= -3 ? COR_U : "var(--ink)";
     const dot = quadra == null ? "" : `<span class="dot${quadra ? " on" : ""}" title="${quadra ? "em quadra" : "no banco"}"></span>`;
     const cm = confMin(j, rel);
-    return `<tr${cm?.n === 2 ? ' class="min-incerto"' : ""}><td class="pj"><span class="pj-nome">${dot}<b>${esc(j.nome)}</b>${seloMin(j, rel)}</span><span class="pj-sub"><small style="color:${pfCor}">${b ? `${pf} falta${pf === 1 ? "" : "s"}` : "não entrou"}</small>${chipsJogador(p, rel)}</span>${mupHtml(j)}</td>
+    const trc = `${cm?.n === 2 ? "min-incerto" : ""}${rel.fim ? "" : rotClasse(p.rv)}`.trim();
+    return `<tr${trc ? ` class="${trc}"` : ""}><td class="pj"><span class="pj-nome">${dot}<b>${esc(j.nome)}</b>${seloMin(j, rel)}</span><span class="pj-sub"><small style="color:${pfCor}">${b ? `${pf} falta${pf === 1 ? "" : "s"}` : "não entrou"}</small>${chipsJogador(p, rel)}</span>${mupHtml(j)}</td>
       <td class="pmin"><b style="color:${minCor}">${b ? b.min : 0}</b><small>de ~${num(x.minAgora, 0)} · fim ~${num((b?.min || 0) + x.minResto, 0)}${cm && !rel.fim ? ` ± ${num(cm.sdResto, 0)}` : ""}</small>${notaMin}</td>
       ${[1, 2, 3, 4].map((q) => celQuarto(mq?.[q - 1], x.espQ[q - 1], q, rel)).join("")}${pr ? `<td class="pq0"><b>${num((mq || []).slice(4).reduce((a, c) => a + c, 0))}</b></td>` : ""}
       ${ESTATS.map(([k]) => celula(x.est[k], ins?.[k], j.aid, k, sit, rc)).join("")}</tr>`;
@@ -1763,13 +1899,14 @@ export function dadosJogo(g, s) {
     const ag = agoraDe(plays, j.aid, b, rel, st);
     const rot = rotacaoAgora(j, rel, ag);
     const rinfo = rotacaoInfo(j, rel, ag);
+    const rv = rotVivo(j, rel, ag, plays, b);
     const x = estimar(j, b, rel, ajusteQ4(minEsp, margem, rel, PAINEL.pol?.times?.[j.time]), ag, { tab: PAINEL.cal, pm: placarProj(g, j.time, margem, rel), mg: margem, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
     if (vivo) misturarEst(PAINEL.cal, x, j, b, rel, ag, margem, fonteMk(j.aid), ult, agoraMs, !!PAINEL.mkSim);
     const quadra = st.type?.state === "in" && b ? emQuadra(plays, String(j.aid), b.starter).quadra : null;
     // minutos reais em cada quarto pelas substituições (soma conferida com o box: 161/161 a menos de 1 min, 08/11)
     const mq = b && st.type?.state !== "pre" ? segundosPorPeriodo(plays, String(j.aid), rel.fim ? null : { p: rel.p, resta: rel.p > 4 ? rel.resta : 720 * rel.p - rel.t }, b.starter).map((v) => v / 60) : null;
     const ins = Object.fromEntries(ESTATS.map(([k]) => [k, b ? insightDe(PAINEL.ins, k, x.est[k], rel, chance[j.time]) : null]));
-    (porTime[j.time] ||= []).push({ j, b, x, quadra, mq, ins, rot, rinfo, mg: margem, ch: chance[j.time] });
+    (porTime[j.time] ||= []).push({ j, b, x, quadra, mq, ins, rot, rinfo, rv, mg: margem, ch: chance[j.time] });
   }
   // cenário do time (quente com os companheiros frios): junta aos insights e marca os minutos a mais
   const cen = cenarioTime(PAINEL.tim, rel, Object.values(porTime).flat().filter((p) => p.b).map(({ j, b, x }) => ({ aid: j.aid, time: j.time, tit: b.starter, est: x.est })));
@@ -1819,22 +1956,17 @@ function jogoHtml(g, s) {
   const corIns = (x) => (x.z > 0 ? COR_O : COR_U);
   const insH = fortes.length ? `<div class="panel ins-vivo"><h2 style="margin:0 0 6px">Insights agora (${fortes.length})</h2><ul class="regras">${fortes.slice(0, 10).map(({ j, nome, x }) =>
     `<li style="border-left:4px solid ${corIns(x)};padding-left:8px${Math.abs(x.z) >= 0.15 ? ";font-weight:600" : ""}"><span class="chip" style="color:${corIns(x)};border:1px solid ${corIns(x)};background:transparent">${x.z > 0 ? "↑ Over" : "↓ Under"}</span> <b>${esc(j.nome)}</b> ${nome}: ${esc(insTxt(x))}</li>`).join("")}</ul>${fortes.length > 10 ? `<p class="muted">+${fortes.length - 10} nas células</p>` : ""}</div>` : "";
-  // rotação agora: quem está para sentar, passou do normal ou acabou de sentar (só rotação regular, Q1–Q3)
-  const ordemRot = { passou: 0, prestes: 1, sentou: 2 };
-  const rots = Object.values(porTime).flat().filter((p) => p.rot).sort((a, c) => ordemRot[a.rot.tipo] - ordemRot[c.rot.tipo] || a.rot.s - c.rot.s);
-  const linhaRot = (p) => {
-    const r = p.rinfo;
-    const det = r.quadra ? `há ${mmssR(r.dur)}${r.sai != null && !p.rot ? ` · sai ~${mmssR(r.sai)}` : ""}` : `banco ${mmssR(r.dur)}${r.volta != null && p.rot?.tipo !== "sentou" ? ` · volta ~${mmssR(r.volta)}` : ""}`;
-    return `<div class="rail-l${r.quadra ? " q" : ""}"><i></i><span>${nomeCurto(p.j.nome)}${seloMin(p.j, rel)}</span><small>${det}</small>${rotacaoChip(p.rot)}</div>`;
-  };
+  // 06/12: barra de rotação (rotVivo/rotBarra), quem sai/volta primeiro no topo de cada grupo, momento-chave colorido
+  const urg = (rv) => (!rv ? 9e3 : rv.quadra && rv.passou ? -rv.passou : rv.med ?? 9e3);
+  const linhaRot = (p) => `<div class="rail-l${p.rv.quadra ? " q" : ""}${rotClasse(p.rv)}"><i></i><span>${nomeCurto(p.j.nome)}${seloMin(p.j, rel)}</span>${rotBarra(p.rv, p.j.nome)}</div>`;
   PAINEL.rail = st.type?.state !== "in" ? `<div class="rail-tit">Rotação</div><p class="muted">${st.type?.state === "post" ? "jogo encerrado" : "aparece com o jogo em andamento"}</p>`
     : `<div class="rail-tit">Rotação <small class="muted">${esc(g.fora)} @ ${esc(g.casa)}</small></div>${siglas.map((tm) => {
-      const L = (porTime[tm] || []).filter((p) => p.rinfo && p.b && !p.b.dnp);
-      const q = L.filter((p) => p.rinfo.quadra).sort((a, c) => c.rinfo.dur - a.rinfo.dur);
-      const bn = L.filter((p) => !p.rinfo.quadra && p.x.minEsp >= 12).sort((a, c) => (a.rinfo.volta ?? 999) - (c.rinfo.volta ?? 999));
+      const L = (porTime[tm] || []).filter((p) => p.rv && p.b && !p.b.dnp);
+      const q = L.filter((p) => p.rv.quadra).sort((a, c) => urg(a.rv) - urg(c.rv));
+      const bn = L.filter((p) => !p.rv.quadra && p.x.minEsp >= 12).sort((a, c) => urg(a.rv) - urg(c.rv));
       return `<div class="rail-time"><b>${esc(tm)}</b> <small class="muted">em quadra</small></div>${q.map(linhaRot).join("") || '<p class="muted">–</p>'}${bn.length ? `<div class="rail-sub muted">banco</div>${bn.map(linhaRot).join("")}` : ""}`;
-    }).join("")}<p class="muted rail-nota">⏱ sai em até 2 min · ⚠ passou do normal · 🪑 acabou de sentar (só rotação regular, Q1–Q3)</p>`;
-  const rotH = rots.length ? `<div class="rot-agora"><small class="muted">rotação</small> ${rots.slice(0, 8).map((p) => `<span class="rot-item"><small class="muted">${esc(p.j.time)}</small> ${nomeCurto(p.j.nome)}${rotacaoChip(p.rot)}</span>`).join("")}</div>` : "";
+    }).join("")}<p class="muted rail-nota">${ROT_LEGENDA}</p>`;
+  const rotH = "<!--RADAR-->";
   const estado = st.type?.state === "in" ? (PAINEL.parada ? "parado" : "rolando") : st.type?.state === "post" ? "fim" : "pre";
   const estTxt = estado === "parado" ? `■ parado · ${PAINEL.parada}` : estado === "rolando" ? "● bola rolando" : "";
   return `<div class="placar-vivo ${estado}"><span class="pt">${esc(g.fora)} <b>${placar[g.fora] ?? "–"}</b></span><span class="px">×</span><span class="pt"><b>${placar[g.casa] ?? "–"}</b> ${esc(g.casa)}</span>
@@ -2230,7 +2362,7 @@ export function painelCongelado(g, s) {
     return { html, rail: PAINEL.rail, ctx: PAINEL.ctx };
   } finally { Object.assign(PAINEL, antes); }
 }
-export { ligarDetalhes, paradaDe, quandoTxt as quandoPainel };
+export { ligarDetalhes, paradaDe, quandoTxt as quandoPainel, radarRotacao };
 
 export async function mostrarPainel(el, dia, espn, forcar = false) {
   if (!dia || PAINEL.carregando || document.hidden) return;
@@ -2266,9 +2398,11 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     const mv = await mercadoVivo().catch(() => null);
     PAINEL.mkJ = linhasDoJogo(mv, g); // sempre: a justa mista usa (o botão só mostra a linha)
     if (ALERTAS_ON) alertasTodos(dia, espn, mv, g, sumG); // alertas da FD de todos os jogos (desligados em 04/12)
-    const corpo = jogoHtml(g, sumG);
+    let rr = { rail: "", faixa: "" };
+    try { rr = radarRotacao(dia, espn, g, sumG); } catch (e) { console.error("radar da rotação", e); } // nunca derruba o Painel
+    const corpo = jogoHtml(g, sumG).replace("<!--RADAR-->", rr.faixa);
     const rolagem = vivo.querySelector(".pn-esq")?.scrollTop || 0; // a coluna é refeita a cada 10 s: mantém onde estava
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${rr.rail}${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
     const esq = vivo.querySelector(".pn-esq");
     if (esq) esq.scrollTop = rolagem;
     ligarDetalhes(vivo);

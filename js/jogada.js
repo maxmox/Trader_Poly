@@ -187,6 +187,39 @@ export function segundosPorPeriodo(plays, id, agora, titular = false) {
   }
   return out;
 }
+// Trechos em quadra HOJE (06/12/2026, rotação na tela: banco acumulado, em que entrada curta não zera): [[ini, fim], …] em
+// segundos de jogo do tempo normal, colados. Mesma leitura das trocas de segundosPorPeriodo.
+export function trechosHoje(plays, id, agora, titular = false) {
+  const porP = new Map();
+  for (const x of plays || []) {
+    const p = x.period?.number ?? 1;
+    if (p > 4) continue;
+    if (!porP.has(p)) porP.set(p, []);
+    porP.get(p).push(x);
+  }
+  const tr = [];
+  const ultimo = Math.min(4, agora?.p || Math.max(0, ...porP.keys()));
+  for (let p = 1; p <= ultimo; p++) {
+    const base = (p - 1) * 720, fim = p === agora?.p ? 720 - agora.resta : 720;
+    let quadra = p === 1 && titular ? true : null, desde = 0;
+    for (const x of porP.get(p) || []) {
+      const ids = (x.participants || []).map((y) => y.athlete?.id);
+      if (!ids.includes(id)) continue;
+      const t = 720 - relogioS(x.clock?.displayValue);
+      const sub = /substitution/i.test(x.type?.text || "");
+      if (quadra === null) { quadra = !(sub && ids[0] === id); desde = 0; }
+      if (sub && ids[0] === id && !quadra) { quadra = true; desde = t; }
+      else if (sub && ids[1] === id && quadra) { if (t > desde) tr.push([base + desde, base + t]); quadra = false; }
+    }
+    if (quadra && fim > desde) tr.push([base + desde, base + fim]);
+  }
+  const out = [];
+  for (const [a, b] of tr) {
+    if (out.length && a <= out[out.length - 1][1] + 1) out[out.length - 1][1] = Math.max(out[out.length - 1][1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
 const relogioS = (txt) => {
   const s = String(txt || "0:00");
   return s.includes(":") ? s.split(":").reduce((m, x) => (Number(m) || 0) * 60 + (Number(x) || 0)) : Number(s) || 0;
