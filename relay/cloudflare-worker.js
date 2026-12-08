@@ -1398,8 +1398,9 @@ async function verificar(env, { minuto = new Date().getUTCMinutes(), preTrader =
 // (Pro: 25.000/dia, zera 00:00 UTC = 21h de Brasília; a coleta do PC usa a mesma cota):
 //   GET /pl/vivo       linha principal (Over/Under) da DK e da FanDuel em 8 mercados, todos os jogos da NBA de hoje (cache 10 s)
 //   GET /pl/escalacao  escalação oficial da NBA: titular / banco / inativo (cache 60 s)
+//   GET /pl/plays?ev=N lance a lance oficial do jogo N do PropLine, últimos 80 lances (cache 5 s por jogo; 07/12/2026)
 //   GET /pl/cota       consultas que o Worker fez hoje, o teto e o último contador da PropLine
-// Variáveis: PROPLINE_KEY (secret, obrigatória), PL_TETO (opcional, padrão 6000 consultas/dia do Worker),
+// Variáveis: PROPLINE_KEY (secret, obrigatória), PL_TETO (opcional, padrão 15000 consultas/dia do Worker; 6000 até 07/12, quando entrou o /pl/plays),
 // PL_TETO_TOTAL (opcional, padrão 22000): para quando o contador OFICIAL do PropLine (X-Daily-Used, que soma o Worker e
 // a coleta do PC) chega nisso. A Cloudflare espalha as chamadas por várias instâncias (a memória de uma não vale para a
 // outra), então o teto que manda é o do contador oficial; o do Worker é só aproximado.
@@ -1410,6 +1411,7 @@ const PL_CASAS = { draftkings: "dk", fanduel: "fd" };
 const PL_ROTAS = {
   vivo: { seg: 10, url: `${PL_BASE}/odds?markets=${Object.keys(PL_MERC).join(",")}&bookmakers=${Object.keys(PL_CASAS).join(",")}`, compactar: plCompactarVivo },
   escalacao: { seg: 60, url: `${PL_BASE}/lineups`, compactar: plCompactarEscalacao },
+  plays: { seg: 5, url: (ev) => `${PL_BASE}/events/${ev}/plays`, compactar: (...a) => plCompactarPlays(...a) },
 };
 const plMem = {}; // por isolate: { rota: { em, corpo } }
 const espnMem = new Map(), ESPN_TTL_MS = 5e3; // relay da ESPN: { chave: { em, corpo } } por isolate (04/12/2026)
@@ -1444,6 +1446,21 @@ function plCompactarVivo(eventos) {
   }
   return { jogos };
 }
+// 07/12/2026: lance a lance OFICIAL do jogo (PropLine /events/{id}/plays; teste MIA @ IND: 15 s antes da ESPN). Só os
+// últimos PL_LANCES lances (pela ordem), compactos: [ordem, wall ms, período, relógio, tipo, sub, descr, lado, jogador,
+// casa, fora, resultado, pontos, {a: assistência, b: toco, s: roubo}]; jog = {id: {nome, lado}}; quadra = on_court do último
+const PL_LANCES = 80;
+function plCompactarPlays(x) {
+  const L = [...(x?.plays || [])].sort((a, b) => a.order - b.order).slice(-PL_LANCES);
+  const ex = (p) => { const e = {}; if (p.assist_player_id) e.a = p.assist_player_id; if (p.block_player_id) e.b = p.block_player_id; if (p.steal_player_id) e.s = p.steal_player_id; return e; };
+  return {
+    ev: x?.event_id, status: x?.game_status, final: x?.final === true || x?.final === "True",
+    jog: Object.fromEntries((x?.players || []).map((p) => [p.player_id, { nome: p.name, lado: p.team }])),
+    quadra: L.length ? L[L.length - 1].on_court || null : null,
+    lances: L.map((p) => [p.order, Date.parse(p.wall_time) || 0, p.period, p.clock, p.type, p.sub_type, p.descriptor, p.team, p.player_id,
+      p.score_home, p.score_away, p.shot_result || null, p.points ?? null, ex(p)]),
+  };
+}
 function plCompactarEscalacao(x) {
   return { jogos: (x?.games || []).map((g) => ({ id: g.event_id, data: g.game_date, times: (g.teams || []).map((t) => ({
     sigla: t.team_abbr, status: t.status, em: t.updated_at, j: (t.players || []).map((p) => [p.player_name, p.role, p.status, p.position, p.player_id]) })) })) };
@@ -1459,13 +1476,13 @@ async function plContar(env) {
   }
   return plUso;
 }
-async function plBuscar(env, nome) {
-  const r = PL_ROTAS[nome];
-  const mem = plMem[nome];
+async function plBuscar(env, nome, arg = null) {
+  const r = PL_ROTAS[nome], chave = arg ? `${nome}:${arg}` : nome;
+  const mem = plMem[chave];
   if (mem && Date.now() - mem.em < r.seg * 1000) return { ...mem.corpo, em: mem.em, cache: true };
   if (!env.PROPLINE_KEY) return { erro: "secret PROPLINE_KEY não configurado no Worker" };
   const uso = await plContar(env);
-  const teto = +(env.PL_TETO || 6000), tetoTotal = +(env.PL_TETO_TOTAL || 22000);
+  const teto = +(env.PL_TETO || 15000), tetoTotal = +(env.PL_TETO_TOTAL || 22000);
   if (uso.cab != null && uso.cab >= tetoTotal) {
     const aviso = `cota do PropLine em ${uso.cab} (teto ${tetoTotal}); volta às 21h de Brasília`;
     return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso } : { erro: aviso };
@@ -1474,7 +1491,7 @@ async function plBuscar(env, nome) {
   uso.n++;
   let resp;
   try {
-    resp = await fetch(r.url, { headers: { "X-API-Key": env.PROPLINE_KEY, Accept: "application/json", "User-Agent": "trader-poly-worker" },
+    resp = await fetch(typeof r.url === "function" ? r.url(arg) : r.url, { headers: { "X-API-Key": env.PROPLINE_KEY, Accept: "application/json", "User-Agent": "trader-poly-worker" },
       cf: { cacheTtl: r.seg, cacheEverything: true } }); // se a Cloudflare guardar a resposta, as instâncias dividem o cache
   } catch (e) {
     return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: String(e.message || e) } : { erro: `PropLine fora do ar: ${e.message || e}` };
@@ -1489,8 +1506,9 @@ async function plBuscar(env, nome) {
     return mem ? { ...mem.corpo, em: mem.em, velho: true, aviso: `PropLine ${resp.status}: ${txt}` } : { erro: `PropLine ${resp.status}: ${txt}` };
   }
   const corpo = r.compactar(await resp.json());
-  plMem[nome] = { em: Date.now(), corpo };
-  return { ...corpo, em: plMem[nome].em };
+  plMem[chave] = { em: Date.now(), corpo };
+  if (arg) for (const [k, v] of Object.entries(plMem)) if (k.startsWith(`${nome}:`) && Date.now() - v.em > 3600e3) delete plMem[k];
+  return { ...corpo, em: plMem[chave].em };
 }
 
 export default {
@@ -1551,10 +1569,16 @@ export default {
       const r = await plBuscar(env, url.pathname.slice(4));
       return new Response(JSON.stringify(r), { status: r.erro ? 503 : 200, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
     }
+    if (url.pathname === "/pl/plays") { // ?ev=<id do jogo no PropLine> (só número: o caminho da consulta é fixo)
+      const ev = url.searchParams.get("ev") || "";
+      if (!/^\d{1,10}$/.test(ev)) return json({ erro: "ev inválido" }, 400);
+      const r = await plBuscar(env, "plays", ev);
+      return new Response(JSON.stringify(r), { status: r.erro ? 503 : 200, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     if (url.pathname === "/pl/cota") {
       const u = await plContar(env);
-      return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 6000), propline_contador: u.cab, teto_total: +(env.PL_TETO_TOTAL || 22000),
-        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-12-04" });
+      return json({ worker_hoje: u.n, teto_worker: +(env.PL_TETO || 15000), propline_contador: u.cab, teto_total: +(env.PL_TETO_TOTAL || 22000),
+        cache_cloudflare: u.cf ?? null, dia_utc: u.dia, chave_configurada: !!env.PROPLINE_KEY, acesso_fechado: !!env.PL_ACESSO, versao: "2026-12-07" });
     }
 
     const [, host, ...resto] = url.pathname.split("/");

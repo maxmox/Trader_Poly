@@ -9,6 +9,7 @@ import { mostrarSimulador } from "./simulador.js";
 import { mostrarCelular } from "./celular.js";
 import { ouvirCampeon } from "./campeon.js";
 import { consertarResumo } from "./jogada.js";
+import { fundirPropLine } from "./plvivo.js";
 
 async function json(u) {
   const r = await fetch(u, { cache: "no-cache" });
@@ -36,7 +37,8 @@ async function espn(caminho) {
     const r = await fetch(u, { cache: "no-store" }).catch(() => null);
     if (r?.ok) {
       const d = await r.json();
-      return caminho.startsWith("/summary") ? consertarResumo(d) : d;
+      // 07/12/2026: lances do PropLine mais novos que os da ESPN (~15 s antes) por cima do resumo (js/plvivo.js)
+      return caminho.startsWith("/summary") ? fundirPropLine(consertarResumo(d), RELAY) : d;
     }
   }
   throw new Error("ESPN sem resposta");
