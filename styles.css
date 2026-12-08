@@ -896,3 +896,22 @@ button.rr-l.sel { box-shadow: inset 0 0 0 1px var(--line); }
 .rr-vazio { font-size: 12px; margin: 4px 0; }
 .rot-agora button.rr-l { width: auto; display: inline-flex; }
 table.painel td.pj .pj-sub > .rv { margin-left: 6px; }
+
+/* Funis (funis.html, 08/12/2026): verde = Over, vermelho = Under; sem caixas, só a faixa do lado */
+.fun-o { color: var(--good); font-weight: 600; }
+.fun-u { color: var(--bad); font-weight: 600; }
+.fun-h { margin: 22px 0 8px; }
+table.fun-tab td { vertical-align: top; }
+.fun-aposta { white-space: nowrap; font-size: 14px; }
+.fun-tag { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.fun-tag.fun-validado { background: var(--good-bg); color: var(--good); }
+.fun-tag.fun-validando { background: var(--warn-bg); color: var(--warn); }
+.fun-tag.fun-fraco { background: var(--bad-bg); color: var(--bad); }
+.fun-jogo { margin: 14px 0 18px; }
+.fun-jogo h3 { margin-bottom: 4px; }
+.fun-item { border-left: 3px solid var(--line); padding: 4px 0 6px 10px; margin: 6px 0; display: grid; gap: 2px; }
+.fun-item.fun-bo { border-left-color: var(--good); }
+.fun-item.fun-bu { border-left-color: var(--bad); }
+.fun-item details summary { cursor: pointer; font-size: 12px; color: var(--ink-3); }
+.fun-item details table { margin-top: 4px; }
+.fun-nota { margin-top: 18px; max-width: 90ch; }

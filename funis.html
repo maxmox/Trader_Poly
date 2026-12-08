@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Funis NBA</title>
+<meta name="description" content="Funis da NBA: times que cedem ou travam um tipo de jogador, com as apostas do dia e quanto cada funil rendeu.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+<meta name="robots" content="noindex, nofollow">
+<script src="js/tema.js"></script>
+<script src="js/acesso.js"></script>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231d5fa8'/><path d='M8 21l6-6 4 4 7-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+</head>
+<body class="props">
+<header class="bar">
+  <div class="bar-in">
+    <div class="brand"><b>Trader Poly</b><span>funis da NBA</span></div>
+    <div class="bar-right">
+      <a class="pill" href="./">← Sinais</a>
+      <a class="pill" href="props.html">Props NBA</a>
+      <a class="pill" href="padroes.html">Padrões por jogador</a>
+      <select id="data" class="pill" aria-label="Dia"></select>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section>
+    <div class="sec-head"><h1>Funis</h1><span id="gerado" class="muted"></span></div>
+    <p class="lede">Funil = um time que <b>cede</b> (Over) ou <b>trava</b> (Under) um tipo de jogador: jogadores parecidos, de vários times, rendem acima ou abaixo do normal contra ele. Só aparecem os tipos de funil que passaram no teste. Não é recomendação de aposta.</p>
+    <div id="funis"><p class="muted">carregando…</p></div>
+  </section>
+</main>
+<script type="module" src="js/funis.js"></script>
+</body>
+</html>
