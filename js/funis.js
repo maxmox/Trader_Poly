@@ -162,7 +162,7 @@ function blocoAssist(L) {
       <span>jogada prevista ${p0(A.jogada.p1)} assistida <small>(base ${p0(A.jogada.p0)})</small></span></div>
     <div class="fd-chips fd-mini">${a.tipos.map((t) => `<span>${esc(t.nome)} ${rk(t.rk)}</span>`).join("")}</div>` : "";
   const fn = [...A.funil.map(([v, n]) => `<span class="fun-o">${esc(n)} ${pct(v, 0)}</span>`), ...A.fecha.map(([v, n]) => `<span class="fun-u">${esc(n)} ${pct(v, 0)}</span>`)];
-  const jog = A.jog.map((j) => `<tr><td><b>${esc(j.nome)}</b>${j.travado ? ` <span class="fun-tag fun-fraco">condutor travado → Under</span>` : ""}${j.esp ? ` <span class="fun-tag fun-validado">funil específico → Over</span>` : ""}<br>${tags(j.tags)}</td>
+  const jog = A.jog.map((j) => `<tr><td><b>${esc(j.nome)}</b>${j.esp ? ` <span class="fun-tag fun-validado">funil específico → Over</span>` : ""}<br>${tags(j.tags)}</td>
     <td>${seta(j.b0, j.b1)}</td><td class="num">${pv(j.vag)}</td><td class="num">${p0(j.cond)}</td><td class="num">${n1(j.pot)}</td>
     <td class="num">${p0(j.conv)}</td><td class="num">${p0(j.cont)}</td><td class="num">${p0(j.drive)}</td><td class="num">${num(j.linha)}</td></tr>`).join("");
   const det = A.jog.slice(0, 5).map((j) => `<details class="fd-sub"><summary>${esc(j.nome)} · por tipo de assistência</summary><table class="estreita fd-t">
@@ -189,7 +189,7 @@ function ladoDet(L) {
 const COMO_LER = `<details class="fd-ler"><summary>Como ler (e o que já foi testado)</summary><ul>
   <li><b>Rank</b>: 1 = o ataque usa mais / a defesa cede mais. Verde 1–10, vermelho 21–30.</li>
   <li><b>Base → funil</b>: projeção só pelo jogo recente → com as vagas do quinteto (ausentes) e a defesa de hoje.</li>
-  <li><b>Funciona no teste</b>: funis por grupo validados (pontos Over +14%; assistências específico +38%), condutor travado (Under assistências +9%), vagas de pontos ≥ +6% (Over +8–23%, amostra pequena: em verde).</li>
+  <li><b>Funciona no teste</b>: funis por grupo validados (pontos Over +14%; assistências específico +38%), vagas de pontos ≥ +6% (Over +8–23%, amostra pequena: em verde).</li>
   <li><b>Não funciona sozinho</b>: ranking da defesa / confronto (já está no preço: Over perde ~15%), confronto de rebote e assistência, Under de funil fechado. Servem para entender o jogo, não para apostar.</li>
   <li><b>Perfil</b>: posição (guarda, ala, ala-pivô, pivô) e estilo (pega tudo, box-out, condutor, passe extra…); o jogador pode ter vários.</li></ul></details>`;
 
