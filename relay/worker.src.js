@@ -406,6 +406,8 @@ function plCompactarPlays(x) {
     ev: x?.event_id, status: x?.game_status, final: x?.final === true || x?.final === "True",
     jog: Object.fromEntries((x?.players || []).map((p) => [p.player_id, { nome: p.name, lado: p.team }])),
     quadra: L.length ? L[L.length - 1].on_court || null : null,
+    // quem COMEÇOU cada período (on_court do 1º lance do período; a ESPN não registra as trocas entre quartos)
+    inicio: (() => { const o = {}; for (const p of [...(x?.plays || [])].sort((a, b) => a.order - b.order)) if (!(p.period in o) && p.on_court) o[p.period] = p.on_court; return o; })(),
     lances: L.map((p) => [p.order, Date.parse(p.wall_time) || 0, p.period, p.clock, p.type, p.sub_type, p.descriptor, p.team, p.player_id,
       p.score_home, p.score_away, p.shot_result || null, p.points ?? null, ex(p)]),
   };

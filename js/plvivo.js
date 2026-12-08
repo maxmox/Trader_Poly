@@ -91,6 +91,18 @@ export function converter(lances, ids) {
   return out;
 }
 
+// quem está em quadra (último lance do PropLine) e quem começou cada período, em ids da ESPN, PENDURADOS no próprio array de
+// lances (jogada.js lê plays.quadraPL / plays.inicioPL; um recorte com slice não leva junto, então replay não vê o futuro)
+function marcarQuadra(plays, d, ids) {
+  if (!plays) return;
+  const conv = (oc) => (oc ? [...(oc.home || []), ...(oc.away || [])].map((pid) => ids[pid]).filter(Boolean) : null);
+  const q = conv(d.quadra);
+  if (q?.length === 10) plays.quadraPL = new Set(q);
+  const ini = {};
+  for (const [p, oc] of Object.entries(d.inicio || {})) { const v = conv(oc); if (v?.length === 10) ini[p] = new Set(v); }
+  if (Object.keys(ini).length) plays.inicioPL = ini;
+}
+
 // soma no box (labels da ESPN, "certas-tentadas") o que os lances extras fizeram
 function somarBox(s, extra) {
   const d = contarAte(extra, 99);
@@ -130,15 +142,17 @@ export async function fundirPropLine(s, relay) {
     const ultEspn = Math.max(0, ...(s.plays || []).map((p) => Date.parse(p.wallclock || "") || 0));
     if (!ultEspn && s.plays?.length) return s; // ESPN sem hora nos lances: não dá para saber o que já está lá (somaria em dobro)
     const novos = d.lances.filter((x) => x[1] > ultEspn + FOLGA_MS);
-    const extra = converter(novos, mapaIds(s, d.jog));
+    const ids = mapaIds(s, d.jog);
+    const extra = converter(novos, ids);
     s.pl = { extra: extra.length, ate: d.lances[d.lances.length - 1][1], em: d.em };
-    if (!extra.length) return s;
+    if (!extra.length) { marcarQuadra(s.plays, d, ids); return s; }
     // box da ESPN já à frente do lance a lance dela (pontos do box > placar do último lance): não soma, senão contaria em dobro
     const ultE = (s.plays || []).at(-1);
     const ptsBox = (s.boxscore?.players || []).reduce((t, x) => { const st = x.statistics?.[0], i = st?.labels?.indexOf("PTS") ?? -1;
       return t + (i < 0 ? 0 : (st.athletes || []).reduce((u, a) => u + (Number(a.stats?.[i]) || 0), 0)); }, 0);
     const boxAFrente = ultE && ptsBox > (Number(ultE.homeScore) || 0) + (Number(ultE.awayScore) || 0);
     s.plays = [...(s.plays || []), ...extra];
+    marcarQuadra(s.plays, d, ids);
     if (!boxAFrente) somarBox(s, extra);
     s.pl.box = !boxAFrente;
     // status, relógio e placar do último lance do PropLine (o consertarResumo da ESPN roda antes e não sabe destes)

@@ -89,6 +89,39 @@ export function tempoDe(periodo, relogio) {
   return (Math.min(periodo, 4) - 1) * 720 + 720 - resta;
 }
 
+// 07/12/2026 (PropLine /plays, js/plvivo.js): com plays.inicioPL = {período: Set(ids)} (quem COMEÇOU cada período), põe
+// trocas sintéticas no 0:00 de cada período (sai quem estava e não começou; entra quem começou e não estava). A ESPN não
+// registra as trocas entre quartos; sem inicioPL, devolve os lances como vieram.
+const COM_INICIOS = new WeakMap();
+function comInicios(plays) {
+  const ini = plays?.inicioPL;
+  if (!ini) return plays || [];
+  if (COM_INICIOS.has(plays)) return COM_INICIOS.get(plays);
+  const out = [], cur = new Set();
+  let per = 0;
+  const troca = (p, entra, sai) => ({ period: { number: p }, clock: { displayValue: p > 4 ? "5:00" : "12:00" }, type: { text: "Substitution" },
+    participants: [entra ? { athlete: { id: entra } } : {}, sai ? { athlete: { id: sai } } : {}], text: "início do período (PropLine)", sint: true });
+  for (const x of plays) {
+    const p = x.period?.number ?? 1;
+    if (p !== per) {
+      per = p;
+      const I = ini[p];
+      if (I) {
+        if (p > 1) for (const id of [...cur]) if (!I.has(id)) { out.push(troca(p, null, id)); cur.delete(id); }
+        for (const id of I) if (!cur.has(id)) { out.push(troca(p, id, null)); cur.add(id); }
+      }
+    }
+    if (/substitution/i.test(x.type?.text || "")) {
+      const [a, b] = (x.participants || []).map((y) => y.athlete?.id);
+      if (a) cur.add(a);
+      if (b) cur.delete(b);
+    }
+    out.push(x);
+  }
+  COM_INICIOS.set(plays, out);
+  return out;
+}
+
 // O jogador está em quadra? Pelas substituições ("X enters the game for Y": 1º participante entra, 2º sai) e por qualquer
 // jogada dele depois da última saída. Entre quartos a ESPN não registra trocas: sem registro no quarto atual, diz que não sabe.
 export function emQuadra(plays, id, titular) {
@@ -96,6 +129,16 @@ export function emQuadra(plays, id, titular) {
   // 04/12/2026: `desde` em quadra = ENTRADA (antes, de volta depois de uma saída, era a hora da ÚLTIMA jogada dele: o
   // "🔄 acabou de voltar" e a saída típica acendiam no meio do trecho — 1.879 momentos "< 2 min" para 582 de verdade).
   // Sem o evento de troca (volta no começo do quarto), a 1ª jogada depois da saída; noutro quarto, o começo dele.
+  const r = emQuadraEspn(comInicios(plays), id, titular);
+  // em quadra AGORA pelo PropLine (on_court do último lance) manda; o "desde" fica o das trocas (ou o começo do período)
+  const Q = plays?.quadraPL;
+  if (Q && Q.has(id) !== r.quadra) {
+    const ult = plays[plays.length - 1], p = ult?.period?.number ?? 1;
+    return { quadra: Q.has(id), desde: Q.has(id) ? Math.min(4, p) * 720 - 720 : tempoDe(p, ult?.clock?.displayValue), pl: true };
+  }
+  return r;
+}
+function emQuadraEspn(plays, id, titular) {
   let entrou = -1, saiu = -1, acao = -1, tEnt = 0, tSai = 0, pSai = 0, tAc = 0, tPrim = null, pPrim = 0, tVolta = null, pVolta = 0;
   (plays || []).forEach((p, i) => {
     const per = p.period?.number ?? 1;
@@ -160,6 +203,7 @@ export function variaveis(st, regua, margem, fora) {
 // mesmo sem ter aparecido numa jogada (antes contava 0 s: 53% dos titulares a 0:30 e 5% a 3:00 → justa de pontos
 // 2–7% baixa no começo). Nos outros períodos, sem jogada dele no período, continua 0 (o site não sabe quem começou).
 export function segundosPorPeriodo(plays, id, agora, titular = false) {
+  plays = comInicios(plays);
   const dur = (p) => (p > 4 ? 300 : 720);
   const porP = new Map();
   for (const x of plays || []) {
@@ -190,6 +234,7 @@ export function segundosPorPeriodo(plays, id, agora, titular = false) {
 // Trechos em quadra HOJE (06/12/2026, rotação na tela: banco acumulado, em que entrada curta não zera): [[ini, fim], …] em
 // segundos de jogo do tempo normal, colados. Mesma leitura das trocas de segundosPorPeriodo.
 export function trechosHoje(plays, id, agora, titular = false) {
+  plays = comInicios(plays);
   const porP = new Map();
   for (const x of plays || []) {
     const p = x.period?.number ?? 1;
