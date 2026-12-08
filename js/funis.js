@@ -68,24 +68,37 @@ function jogos(D) {
 
 const m = (x) => (x?.n ? `<b class="${x.roi >= 0 ? "fun-o" : "fun-u"}">${pct(x.roi, 0)}</b> <span class="muted">${x.g} de ${x.n}</span>` : `<span class="muted">–</span>`);
 
-const estado = (x) => (!x.regra.n || x.regra.n < 30 ? ["fun-validando", "poucas apostas"] : x.regra.roi > 0 ? ["fun-validando", "em validação"] : ["fun-fraco", "não validou"]);
+// o juiz é a aposta CEGA do mesmo lado (sem funil), que já paga a margem da casa (~−7%): −1% contra −8% = a margem está
+// toda do outro lado (correção do usuário, 08/12). Pior que o cego = a casa pesa a mão nesse lado.
+const vant = (x) => (x.regra.n && x.controle.n ? x.regra.roi - x.controle.roi : null);
+const pp = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * v))} pp`;
+const estado = (x) => {
+  const v = vant(x);
+  if (v == null || x.regra.n < 30) return ["fun-validando", "poucas apostas"];
+  if (v >= 0.05) return ["fun-validado", "valida"];
+  if (v >= 0) return ["fun-validando", "em validação"];
+  return ["fun-fraco", "casa pesa a mão"];
+};
 
 function metTag(D, a) {
   const x = (D.metodo || []).find((y) => y.mercado === a.mercado && y.lado === a.lado);
   if (!x) return "";
   const st = estado(x);
-  return `<span class="fun-tag ${st[0]}">${st[1]}</span>${x.regra.n ? ` <span class="muted">${pct(x.regra.roi, 0)} em ${x.regra.n}</span>` : ""}`;
+  const v = vant(x);
+  return `<span class="fun-tag ${st[0]}">${st[1]}</span>${v == null ? "" : ` <span class="muted">${pp(v)} sobre o cego · ${pct(x.regra.roi, 0)} em ${x.regra.n}</span>`}`;
 }
 
 function metodo(D) {
   if (!D.metodo?.length) return "";
   const rs = D.metodo.map((x) => {
     const st = estado(x);
-    return `<tr><td>${lado(x.lado)} ${MERC[x.mercado]}</td><td>${m(x.regra)}</td><td>${m(x.regra_temp)}</td><td>${m(x.funil)}</td>
-      <td>${m(x.controle)}</td><td>${m(x.frente)}</td><td><span class="fun-tag ${st[0]}">${st[1]}</span></td></tr>`;
+    const v = vant(x);
+    return `<tr><td>${lado(x.lado)} ${MERC[x.mercado]}</td><td>${m(x.regra)}</td><td>${m(x.controle)}</td>
+      <td>${v == null ? "–" : `<b class="${v >= 0 ? "fun-o" : "fun-u"}">${pp(v)}</b>`}</td><td>${m(x.regra_temp)}</td><td>${m(x.funil)}</td>
+      <td>${m(x.frente)}</td><td><span class="fun-tag ${st[0]}">${st[1]}</span></td></tr>`;
   }).join("");
   return `<div class="tbl-wrap"><table class="fun-tab"><thead><tr><th>Aposta</th><th>Só funil que já passou no time <span class="muted">(2 temporadas)</span></th>
-    <th>Esta temporada</th><th>Todo funil</th><th>Sem funil</th><th>Desde ${esc(D.frente_desde || "08/12")}</th><th>Situação</th></tr></thead><tbody>${rs}</tbody></table></div>`;
+    <th>Cego <span class="muted">(sem funil)</span></th><th>Sobre o cego</th><th>Esta temporada</th><th>Todo funil</th><th>Desde ${esc(D.frente_desde || "08/12")}</th><th>Situação</th></tr></thead><tbody>${rs}</tbody></table></div>`;
 }
 
 // ---------------------------------------------------------------- versão detalhada
@@ -222,7 +235,8 @@ function desenhar() {
     na mesma estatística. Normal = o que o jogador fez por minuto nos 15 jogos antes × os minutos do jogo. Cada par time × grupo tem o
     seu registro: apostar o lado em todos os jogadores do grupo contra esse time desde que o funil apareceu (só com o passado),
     na melhor linha (DK fechamento → FD/DK 30 min antes → ESPN BET). "Só funil que já passou no time" = apostar só quando o par já
-    tinha 5+ apostas e ROI positivo antes daquele dia.</p>` : detalhado(D));
+    tinha 5+ apostas e ROI positivo antes daquele dia. Cego = apostar o mesmo lado nos pares sem funil: já paga a margem da casa;
+    ficar acima dele (5 pp ou mais = valida) quer dizer que a margem está do outro lado. Abaixo do cego = a casa pesa a mão nesse lado.</p>` : detalhado(D));
   el.querySelectorAll("[data-aba]").forEach((b) => (b.onclick = () => { ABA = b.dataset.aba; desenhar(); }));
   el.querySelectorAll("[data-j]").forEach((b) => (b.onclick = () => { JOGO = Number(b.dataset.j); desenhar(); }));
 }
