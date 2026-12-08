@@ -915,3 +915,53 @@ table.fun-tab td { vertical-align: top; }
 .fun-item details summary { cursor: pointer; font-size: 12px; color: var(--ink-3); }
 .fun-item details table { margin-top: 4px; }
 .fun-nota { margin-top: 18px; max-width: 90ch; }
+/* Funis · Detalhado: um jogo por vez, blocos que abrem; rank verde 1–10 / vermelho 21–30 */
+.fd-ler { margin: 6px 0 12px; font-size: 13px; color: var(--ink-2); }
+.fd-ler summary, .fd-bloco > summary, .fd-sub > summary { cursor: pointer; }
+.fd-ler ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+.fd-sel { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 14px; }
+.fd-jbtn { font-size: 12.5px; padding: 5px 10px; border-radius: 99px; }
+.fd-jbtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.fd-jbtn[aria-pressed="true"] .muted { color: var(--panel); }
+.fd-lados { display: grid; gap: 26px; }
+.fd-lado { min-width: 0; }
+.fd-lado + .fd-lado { border-top: 2px solid var(--line); padding-top: 16px; }
+.fd-lado h4 { font-family: var(--display); font-size: 17px; margin: 0 0 4px; }
+.fd-bloco { border-top: 1px solid var(--line); padding: 8px 0 4px; }
+.fd-bloco > summary { font-weight: 600; font-size: 14.5px; padding: 2px 0 6px; }
+.fd-bloco > summary .muted { font-weight: 400; margin-left: 6px; }
+.fd-bloco h5 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 10px 0 4px; font-weight: 600; }
+.fd-duas { display: grid; gap: 18px; }
+.fd-duas > div { min-width: 0; }
+@media (min-width: 1000px) { .fd-duas { grid-template-columns: minmax(280px, 350px) 1fr; } }
+table.fd-t { font-size: 12.5px; }
+table.fd-t td, table.fd-t th { padding: 4px 6px; }
+table.fd-jog { min-width: 640px; }
+.fd-rk { display: inline-block; min-width: 30px; text-align: center; font-family: var(--mono); font-size: 11.5px; padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--ink-2); }
+.fd-rk.v { background: var(--good-bg); color: var(--good); }
+.fd-rk.r { background: var(--bad-bg); color: var(--bad); }
+.fd-seta { white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.fd-seta b { color: var(--ink); }
+.fd-dieta { display: inline-flex; width: 110px; height: 10px; border-radius: 3px; overflow: hidden; background: var(--line); vertical-align: middle; }
+.fd-dieta i, .fd-leg i { display: block; height: 100%; }
+.fd-leg { font-weight: 400; font-size: 10.5px; color: var(--ink-3); white-space: nowrap; margin-left: 4px; }
+.fd-leg i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 2px 0 6px; vertical-align: middle; }
+.fd-cs { background: var(--accent); } .fd-ou { background: var(--ink-3); } .fd-pu { background: var(--ouro); }
+.fd-div { display: inline-flex; width: 90px; height: 8px; background: var(--line); border-radius: 4px; position: relative; vertical-align: middle; overflow: hidden; }
+.fd-div::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--ink-3); }
+.fd-div i { position: absolute; top: 0; bottom: 0; }
+.fd-div i.o { left: 50%; background: var(--good); }
+.fd-div i.u { right: 50%; background: var(--bad); }
+.fd-grupos { display: grid; gap: 8px; }
+.fd-g { display: grid; gap: 1px; }
+.fd-g1 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13.5px; }
+.fd-g2 { font-size: 12px; padding-left: 98px; }
+@media (max-width: 640px) { .fd-g2 { padding-left: 0; } }
+.fd-chips { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; margin: 4px 0 8px; color: var(--ink-2); }
+.fd-chips small { color: var(--ink-3); }
+.fd-chips.fd-mini { font-size: 12px; gap: 4px 12px; }
+.fd-fn { font-size: 13px; margin: 4px 0 8px; }
+.fd-tag { display: inline-block; font-size: 10.5px; padding: 0 6px; margin: 2px 3px 0 0; border-radius: 99px; background: var(--accent-soft); color: var(--ink-2); white-space: nowrap; }
+.fd-sub { margin: 4px 0; font-size: 12.5px; }
+.fd-sub > summary { color: var(--ink-2); }
+.fd-sub table { margin: 4px 0 6px; }
