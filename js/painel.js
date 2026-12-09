@@ -68,13 +68,19 @@ export function confMin(j, rel = null) {
   return { n: j.min_conf ?? 1, sd: j.min_sd, sdResto: j.min_sd * Math.sqrt(frac), mot: j.min_inc || [], risco: j.min_risco };
 }
 const SELO = [["min ✓", "var(--good)", "minutos confiáveis"], ["min ~", "var(--warn)", "minutos: atenção"], ["min ?", "var(--bad)", "minutos incertos"]];
+// Minutos para conferir antes do jogo (09/12/2026, pedido do usuário depois do Cam Thomas; nba_pbp/minutos_aval.py): chegou
+// ao time (< 5 jogos aqui, erro ~6 min) ou conta 5+ min longe da média recente (31% erram 8+ min × 11% no resto). Só pré-jogo.
+export function avisoMin(j, rel = null) {
+  if (!j?.min_conferir?.length || (rel && rel.t > 0)) return "";
+  return ` <span class="aviso-min" title="${esc("Conferir minutos antes do jogo: " + j.min_conferir.join("; "))}">⚠</span>`;
+}
 export function seloMin(j, rel = null) {
   const c = confMin(j, rel);
-  if (!c) return "";
+  if (!c) return avisoMin(j, rel);
   const [txt, cor, rot] = SELO[c.n];
   const rk = c.risco ? `; em casos assim ${Math.round(100 * c.risco[0])}% jogam 70% ou menos do previsto e ${Math.round(100 * c.risco[1])}% jogam 30%+ a mais` : "";
   const tip = `${rot}: previsto ${num(minEspDe(j))} ± ${num(c.sd)} min antes do jogo${rel && rel.t > 0 ? ` (± ${num(c.sdResto)} no que falta)` : ""}${rk}${c.mot.length ? `. Por quê: ${c.mot.join("; ")}` : ""}`;
-  return ` <span class="selo-min n${c.n}" style="color:${cor};border-color:${cor}" title="${esc(tip)}">${txt}</span>`;
+  return ` <span class="selo-min n${c.n}" style="color:${cor};border-color:${cor}" title="${esc(tip)}">${txt}</span>${avisoMin(j, rel)}`;
 }
 
 // Matchup de defesa (14/11/2026, tese do usuário: defesa que dobra/ajuda cede o chute de fora; arremessador frio com jogo
