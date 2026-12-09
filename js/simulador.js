@@ -89,19 +89,21 @@ function recal(mk, k, est, rem, p) {
   return sgm(x.reduce((s1, v, i) => s1 + v * (w[i] ?? 0), 0));
 }
 const linhaPadrao = (e) => (e?.justa == null ? null : Math.max(Math.floor(e.justa) + 0.5, e.feito + 0.5));
-// 04/12/2026 (usuário: "as odds do simulador usa a odd da FD que temos"): na linha da FD daquele momento (sim_mercado: [casa
-// 0 FD/1 DK, L, chance do Over sem margem, velha, recente, odd Over, odd Under, s]) cada lado paga a odd REAL da FD, com a
-// margem → o lucro mede se ele bate a FD. Linha velha (a FD não mexeu depois do último lance dele) fica de fora, como na
-// justa mista: ao vivo a casa suspende ou atualiza, pagar o preço velho daria vantagem falsa. Sem FD: a odd do modelo.
-function linhaFD(aid, k) {
+// 04/12/2026 (usuário: "as odds do simulador usa a odd da FD que temos"): na linha da casa daquele momento (sim_mercado: [casa
+// 0 FD/1 DK, L, chance do Over sem margem, velha, recente, odd Over, odd Under, s]) cada lado paga a odd REAL dela, com a
+// margem → o lucro mede se ele bate a casa. 09/12 (usuário: "a aposta sempre dê preferência para pegar uma linha com o valor
+// ou da FD ou da DK real"): a DK também (sem FD) e a aposta começa sempre na linha da casa. Linha velha (a casa não mexeu
+// depois do último lance dele) = SUSPENSA: a linha fica, sem odd, até a casa atualizar (pagar o preço velho daria vantagem
+// falsa). Fora da linha da casa: a odd do modelo.
+function linhaCasa(aid, k) {
   const e = S.q?.ctx?.jogadores?.[aid]?.est?.[k], x = S.mercQ?.[aid]?.[k] ?? S.mercQ?.[String(aid)]?.[k];
-  if (!e || e.justa == null || !x || x[0] !== 0 || x[3] || !(x[5] > 1) || !(x[6] > 1) || x[1] < e.feito + 0.5) return null;
-  return { L: x[1], o: x[5], u: x[6], pO: x[2] };
+  if (!e || e.justa == null || !x || !(x[5] > 1) || !(x[6] > 1) || x[1] < e.feito + 0.5) return null;
+  return { L: x[1], o: x[5], u: x[6], pO: x[2], casa: x[0] ? "DK" : "FD", velha: !!x[3] };
 }
-// {O: {p, odd} | null, U: {p, odd} | null, push, fd} na linha L para o jogador aid na estatística k
+// {O: {p, odd} | null, U: {p, odd} | null, push, casa ("FD"/"DK" = odd real), susp} na linha L para o jogador aid na estatística k
 function oddsLinha(aid, k, L) {
-  const fd = linhaFD(aid, k);
-  if (fd && L === fd.L) return { O: { p: fd.pO, odd: fd.o }, U: { p: 1 - fd.pO, odd: fd.u }, push: 0, fd: true };
+  const lc = linhaCasa(aid, k);
+  if (lc && L === lc.L) return lc.velha ? { O: null, U: null, push: 0, casa: lc.casa, susp: true } : { O: { p: lc.pO, odd: lc.o }, U: { p: 1 - lc.pO, odd: lc.u }, push: 0, casa: lc.casa };
   const j = S.q?.ctx?.jogadores?.[aid], e = j?.est?.[k];
   if (!e || e.justa == null || L == null) return null;
   const c = chanceJusta(aid, S.q.m.t, k, e, L, { quadra: j.quadra, tit: j.tit, mg: j.margem });
@@ -285,7 +287,7 @@ function eventosDe(s) {
   return ev;
 }
 const ultimoAte = (L, t) => { let r = null; for (const x of L || []) { if (x > t) break; r = x; } return r; };
-// linhas da FD/DK no instante t, no formato do sim_mercado (o que a justa mista e o linhaFD leem):
+// linhas da FD/DK no instante t, no formato do sim_mercado (o que a justa mista e o linhaCasa leem):
 // [casa, L, chance do Over sem margem, velha, recente, odd Over, odd Under, segundos desde o último lance dele]
 function mercadoEm(t) {
   const M = S.rp?.merc?.j;
@@ -432,7 +434,7 @@ function marcarCelula() {
 // caixa de aposta do replay (ao lado do quadro): a aposta da célula clicada e as já registradas neste replay
 function minhasReplay() { return ler().apostas.filter((a) => a.rid === S.rp?.rid).map(pagar); }
 const resTxt = (a) => (a.res === "G" ? `<span class="sim-g">✓ acertou</span>` : a.res === "P" ? `<span class="sim-p">✗ errou</span>` : a.res === "A" ? `<span class="muted">anulada (não jogou)</span>` : `<span class="muted">empate (devolvida)</span>`);
-const apTxt = (a) => `<b>${esc(a.nome)}</b> ${nomeK(a.k)} ${a.lado === "O" ? "Over" : "Under"} ${num(a.linha)} @${odd2(a.odd)}${a.fonte === "FD" ? " FD" : ""}`;
+const apTxt = (a) => `<b>${esc(a.nome)}</b> ${nomeK(a.k)} ${a.lado === "O" ? "Over" : "Under"} ${num(a.linha)} @${odd2(a.odd)}${a.fonte && a.fonte !== "modelo" ? ` ${a.fonte}` : ""}`;
 function desenharBoleto() {
   const el = S.el.querySelector("#sim-bol"), rp = S.rp;
   if (!el || !rp || !S.q || S.segura) return; // botão do mouse apertado: o clique cai no botão que ele viu
@@ -465,7 +467,7 @@ function desenharBoleto() {
   const fimTxt = fim ? `<div class="bol-fim"><b>Final: ${esc(rp.g.fora)} ${rp.placarFinal[rp.g.fora]} × ${rp.placarFinal[rp.g.casa]} ${esc(rp.g.casa)}${rp.ot ? " (prorrogação)" : ""}</b><button type="button" id="rp-prox" class="prim">Próximo jogo →</button></div>` : "";
   el.innerHTML = `${fimTxt}<h3 class="sim-h3" style="margin-top:0">Aposta</h3>${topo}${rp.msg ? `<p class="bol-msg">${esc(rp.msg)}</p>` : ""}
     <h3 class="sim-h3">Minhas apostas neste jogo (${minhas.length})</h3>${lista}${rodape}
-    <details class="bol-como"><summary>como funciona</summary><p class="hint">A linha começa na da FD deste instante (sem FD, na ,5 mais perto da nossa justa) e anda de 0,5 em 0,5. Na linha da FD paga a odd real da FD, com a margem; nas outras, a odd justa da nossa chance. Linha da casa de antes de um lance dele (velha) não vale: paga a odd do modelo. 1 u por aposta, quantas quiser. O resultado fica escondido até o fim do jogo ou até você pedir.</p></details>`;
+    <details class="bol-como"><summary>como funciona</summary><p class="hint">A linha começa na da casa deste instante (FD; sem FD, DK; sem nenhuma, na ,5 mais perto da nossa justa) e anda de 0,5 em 0,5 (↺ volta para a da casa). Na linha da casa paga a odd real dela, com a margem; nas outras, a odd justa da nossa chance. Depois de um lance dele, até a casa atualizar, a linha dela fica suspensa (⏸). 1 u por aposta, quantas quiser. O resultado fica escondido até o fim do jogo ou até você pedir.</p></details>`;
 }
 function registrarReplay() {
   const x = S.bol, rp = S.rp;
@@ -475,7 +477,8 @@ function registrarReplay() {
   const erro = (m) => { rp.msg = m; desenharBoleto(); };
   if (!j) return erro("Jogador fora do quadro agora.");
   if (linhaDe(e) == null) return erro(`${j.nome}: sem linha justa em ${nomeK(x.k)}.`);
-  if (!oddsLinha(x.aid, x.k, linhaSlot(x))?.[x.lado]) return erro(`${j.nome}: sem odd nesse lado (chance abaixo de 4%).`);
+  const od0 = oddsLinha(x.aid, x.k, linhaSlot(x));
+  if (!od0?.[x.lado]) return erro(od0?.susp ? `A ${od0.casa} ainda não atualizou a linha depois do lance dele: rode uns segundos ou mude a linha.` : `${j.nome}: sem odd nesse lado (chance abaixo de 4%).`);
   const { g } = S.q;
   const ap = montarAposta(x, 1, { quando: new Date().toISOString(), data: rp.data, jogo_id: rp.id, jogo: `${g.fora} @ ${g.casa}`, momento: S.q.m.k, modo: "replay", t: S.q.m.t, rid: rp.rid }, `${Date.now()}`);
   const D = ler();
@@ -507,21 +510,24 @@ function infoSlot(x) {
   if (linhaDe(e) == null) return `<span style="color:var(--bad)">sem linha justa nesta estatística</span>`;
   const c = calJog(x.aid, x.k, S.q.id);
   const cal = !c ? "" : c.over == null ? ` <span class="muted">(calibração dele: ${c.n} jogo${c.n === 1 ? "" : "s"}, pouco)</span>` : ` ${calJogHtml(x.aid, x.k, S.q.id)}`;
-  const fd = linhaFD(x.aid, x.k);
-  return `nossa justa <b>${num(linhaDe(e))}</b>${cal} · ${fd ? `FD <b>${num(fd.L)}</b> (${odd2(fd.o)} / ${odd2(fd.u)})` : `<span class="muted">sem FD</span>`} · pré ${num(e.pre)} · tem ${e.feito} em ${num(j.min, 0)} min${e.deveria != null ? ` (deveria ${num(e.deveria)})` : ""}`;
+  const lc = linhaCasa(x.aid, x.k);
+  const casa = !lc ? `<span class="muted">sem linha da FD/DK agora</span>` : lc.velha ? `${lc.casa} <b>${num(lc.L)}</b> <span class="sim-susp">⏸ suspensa: a casa ainda não atualizou depois do lance dele</span>` : `${lc.casa} <b>${num(lc.L)}</b> (${odd2(lc.o)} / ${odd2(lc.u)})`;
+  return `nossa justa <b>${num(linhaDe(e))}</b>${cal} · ${casa} · pré ${num(e.pre)} · tem ${e.feito} em ${num(j.min, 0)} min${e.deveria != null ? ` (deveria ${num(e.deveria)})` : ""}`;
 }
-// linha da aposta: a escolhida, senão a da FD daquele momento, senão a ,5 mais perto da justa
+// linha da aposta: a escolhida, senão a da casa (FD, senão DK) daquele momento, senão a ,5 mais perto da justa
 const linhaSlot = (x) => {
   const e = S.q?.ctx?.jogadores?.[x.aid]?.est?.[x.k];
   if (!e || e.justa == null) return null;
-  return x.L != null && x.L >= e.feito + 0.5 ? x.L : linhaFD(x.aid, x.k)?.L ?? linhaPadrao(e);
+  return x.L != null && x.L >= e.feito + 0.5 ? x.L : linhaCasa(x.aid, x.k)?.L ?? linhaPadrao(e);
 };
 function ladoHtml(x, trava) {
   const L = x.aid ? linhaSlot(x) : null, od = L != null ? oddsLinha(x.aid, x.k, L) : null;
   const e = S.q.ctx.jogadores[x.aid]?.est?.[x.k];
   const menos = L == null || L - 0.5 < (e?.feito ?? 0) + 0.5 || S.salvo ? " disabled" : "";
-  const bt = (lado, nm) => { const o = od?.[lado]; return `<button type="button" data-lado="${lado}" aria-pressed="${x.lado === lado}"${trava || (o ? "" : " disabled")}>${nm} <small>${o ? `@${odd2(o.odd)}${od.fd ? " FD" : ""}` : "—"}</small></button>`; };
-  return `<span class="sim-linha"><button type="button" class="sim-lmenos" title="linha − 0,5"${menos}>−</button><b>${L == null ? "–" : num(L)}</b><button type="button" class="sim-lmais" title="linha + 0,5"${L == null || S.salvo ? " disabled" : ""}>+</button></span>
+  const bt = (lado, nm) => { const o = od?.[lado]; return `<button type="button" data-lado="${lado}" aria-pressed="${x.lado === lado}"${trava || (o ? "" : " disabled")}>${nm} <small>${o ? `@${odd2(o.odd)}${od.casa ? ` ${od.casa}` : ""}` : od?.susp ? "⏸" : "—"}</small></button>`; };
+  const lc = x.aid ? linhaCasa(x.aid, x.k) : null; // fora da linha da casa: um clique volta para ela
+  const volta = lc && L !== lc.L && !S.salvo ? `<button type="button" class="sim-lcasa" title="voltar para a linha da casa">↺ ${lc.casa} ${num(lc.L)}</button>` : "";
+  return `<span class="sim-linha"><button type="button" class="sim-lmenos" title="linha − 0,5"${menos}>−</button><b>${L == null ? "–" : num(L)}</b><button type="button" class="sim-lmais" title="linha + 0,5"${L == null || S.salvo ? " disabled" : ""}>+</button>${volta}</span>
       <span class="sim-lado">${bt("O", "Over")}${bt("U", "Under")}</span>`;
 }
 
@@ -549,7 +555,7 @@ function desenharApostas(msg = "") {
     : `<p class="muted">Sem aposta neste quadro.</p>`;
   el.innerHTML = `<h3 class="sim-h3" style="margin-top:0">Suas apostas neste quadro</h3>
     ${slots}<div class="sim-acoes">${acoes}<span class="muted">${esc(msg)}</span></div>${res}
-    <details class="bol-como"><summary>como funciona</summary><p class="hint">Bata a nossa projeção: clique numa célula do quadro (ou escolha acima). A linha começa na da FD daquele momento (sem FD, na ,5 mais perto da nossa justa) e anda de 0,5 em 0,5 (− / +; linha inteira devolve no empate). Na linha da FD cada lado paga a odd real da FD, com a margem dela: o lucro ali é bater a FD. Nas outras linhas, a odd justa da nossa chance, sem margem. Até 3 apostas de 1 u cada, ou nenhuma. O "seu número" é opcional: mede se a sua estimativa erra menos que a nossa justa.</p></details>`;
+    <details class="bol-como"><summary>como funciona</summary><p class="hint">Bata a nossa projeção: clique numa célula do quadro (ou escolha acima). A linha começa na da casa daquele momento (FD; sem FD, DK; sem nenhuma, na ,5 mais perto da nossa justa) e anda de 0,5 em 0,5 (− / +, ↺ volta para a da casa; linha inteira devolve no empate). Na linha da casa cada lado paga a odd real dela, com a margem: o lucro ali é bater a casa. Linha suspensa (⏸) = a casa ainda não atualizou depois do lance dele. Nas outras linhas, a odd justa da nossa chance, sem margem. Até 3 apostas de 1 u cada, ou nenhuma. O "seu número" é opcional: mede se a sua estimativa erra menos que a nossa justa.</p></details>`;
 }
 
 // a aposta gravada (quadro e replay): linha, odd, chance e o resultado pelo box final
@@ -565,7 +571,7 @@ function montarAposta(x, stake, base, id) {
   return {
     ...base, id, aid: x.aid, nome: j.nome, time: j.time, adv: j.time === g.fora ? g.casa : g.fora,
     k: x.k, lado: x.lado, stake, linha, justa: linhaDe(e), p, pre: e.pre, feito: e.feito, deveria: e.deveria, min: j.min, margem: j.margem,
-    palpite: palp != null && isFinite(palp) ? palp : null, final, res, odd, fonte: od.fd ? "FD" : "modelo", estado: estDe(j), lucro: res === "G" ? stake * (odd - 1) : res === "P" ? -stake : 0,
+    palpite: palp != null && isFinite(palp) ? palp : null, final, res, odd, fonte: od.casa || "modelo", estado: estDe(j), lucro: res === "G" ? stake * (odd - 1) : res === "P" ? -stake : 0,
   };
 }
 
@@ -576,7 +582,8 @@ function salvar() {
     const e = S.q.ctx.jogadores[x.aid]?.est?.[x.k];
     if (linhaDe(e) == null) return desenharApostas(`${S.q.ctx.jogadores[x.aid]?.nome}: sem linha justa em ${nomeK(x.k)}.`);
     if (!x.lado) return desenharApostas("Marque Over ou Under em cada aposta.");
-    if (!oddsLinha(x.aid, x.k, linhaSlot(x))?.[x.lado]) return desenharApostas(`${S.q.ctx.jogadores[x.aid]?.nome}: sem odd nesse lado (chance abaixo de 4%).`);
+    const od0 = oddsLinha(x.aid, x.k, linhaSlot(x));
+    if (!od0?.[x.lado]) return desenharApostas(`${S.q.ctx.jogadores[x.aid]?.nome}: ${od0?.susp ? "linha da casa suspensa (lance dele há pouco): mude a linha" : "sem odd nesse lado (chance abaixo de 4%)"}.`);
     const ch = `${x.aid}|${x.k}`;
     if (vistos.has(ch)) return desenharApostas("A mesma aposta aparece duas vezes.");
     vistos.add(ch);
@@ -631,7 +638,7 @@ const placarDe = (a) => { const v = a.margem ?? 0, x = Math.abs(v); return x <= 
 const justaPre = (a) => { if (a.pre == null) return "sem pré"; const d = a.linha - a.pre; return Math.abs(d) < Math.max(0.5, 0.04 * a.pre) ? "justa ≈ pré" : d > 0 ? "justa acima do pré" : "justa abaixo do pré"; };
 const comJusta = (a) => { const j = justaPre(a); return j === "justa acima do pré" ? (a.lado === "O" ? "Over com a justa subindo" : "Under com a justa subindo") : j === "justa abaixo do pré" ? (a.lado === "U" ? "Under com a justa caindo" : "Over com a justa caindo") : null; };
 const DIMS = [
-  ["Odd paga", (a) => (a.fonte === "FD" ? "FD (real, com margem)" : "modelo (sem margem)"), ["FD (real, com margem)", "modelo (sem margem)"]],
+  ["Odd paga", (a) => (a.fonte === "FD" || a.fonte === "DK" ? `${a.fonte} (real, com margem)` : "modelo (sem margem)"), ["FD (real, com margem)", "DK (real, com margem)", "modelo (sem margem)"]],
   ["Modo", (a) => (a.modo === "replay" ? "replay" : "quadro congelado"), ["replay", "quadro congelado"]],
   ["Estatística", (a) => nomeK(a.k), ESTATS.map(([, n]) => n)],
   ["Momento", faixaDe, ORDEM_FAIXA],
@@ -706,6 +713,73 @@ function desenharPlacar() {
     <div class="tbl-wrap"><table class="sim-tab"><thead><tr><th>Aposta</th><th>Final</th><th></th><th>Lucro</th></tr></thead><tbody>${ult}</tbody></table></div>
     <div class="sim-acoes"><button type="button" id="sim-baixar">Baixar (JSON)</button><button type="button" id="sim-apagar">Apagar o placar</button>
     <small class="muted">Fica neste navegador. "Baixar" para levar a outro aparelho ou me mandar para analisar.</small></div></div>`;
+}
+
+// 09/12/2026: o estilo do Simulador vai junto com o script — o styles.css antigo em cache (CDN do Pages, 10 min) chegou com o
+// simulador.js novo e desmontou a coluna da aposta. Só tokens de cor do :root.
+const CSS = `
+.sim-modo { display: inline-flex; gap: 4px; align-self: end; }
+.sim-modo button[aria-pressed="true"], .rp-chips button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); font-weight: 700; }
+.sim-corpo { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.sim-main { min-width: 0; }
+.sim-col { position: sticky; top: calc(var(--bar-h, 56px) + 10px); max-height: calc(100vh - var(--bar-h, 56px) - 20px); overflow-y: auto; display: grid; gap: 10px; align-content: start; overscroll-behavior: contain; }
+.sim-col > .panel { margin: 0; padding: 10px 12px; }
+.sim-col .pn-rail { position: static; width: auto; overflow: visible; }
+.sim-col .sim-slot { padding: 6px 2px; }
+.sim-col .sim-slot .sim-j { max-width: none; }
+.sim-col .sim-slot .sim-palp { width: 100%; }
+.sim-col .sim-info { padding-left: 0; }
+.sim-painel td.bol-sel { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+.rp-ctl { display: grid; gap: 7px; }
+.rp-placar { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rp-rel { font-family: var(--display); font-size: 20px; font-variant-numeric: tabular-nums; }
+.rp-linha { display: flex; flex-wrap: wrap; gap: 5px 6px; align-items: center; }
+.rp-chips { display: grid; gap: 3px; margin-top: -4px; }
+.rp-v { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.rp-p { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.rp-chips button { padding: 3px 0; font-size: 12px; min-width: 0; justify-content: center; }
+.rp-op { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.rp-barra { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.rp-barra i { display: block; height: 100%; width: 0; background: var(--accent); }
+.sim-bol { font-size: 13px; }
+.bol-quem { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.bol-quem select { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.bol-quem .bol-x { margin-left: auto; padding: 0 8px; }
+.sim-bol .sim-info { margin: 6px 0; }
+.bol-aposta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0; }
+.bol-reg { display: flex; flex-wrap: wrap; gap: 6px; }
+.bol-reg input { flex: 1 1 120px; min-width: 0; font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.bol-msg { margin: 6px 0 0; color: var(--good); font-size: 12.5px; }
+.bol-ap { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.bol-ap small { display: block; color: var(--ink-3); }
+.bol-ap .bol-ver { margin-top: 3px; padding: 1px 8px; font-size: 12px; }
+.bol-fim { display: grid; gap: 6px; padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.bol-como { margin-top: 8px; font-size: 12px; }
+.bol-como summary { cursor: pointer; color: var(--ink-3); }
+.sim-pfiltro { margin: 4px 0 10px; }
+.sim-susp { color: var(--warn); }
+.sim-lcasa { margin-left: 4px; padding: 1px 6px; font-size: 12px; }
+/* tela média: a coluna gruda à direita do quadro (o site ganha largura) */
+@media (min-width: 1300px) and (max-width: 1699.98px) { body.aba-sim .wrap { max-width: min(1500px, calc(100vw - 32px)); } }
+/* tela larga: relógio e aposta FIXOS na lateral esquerda (vazia no Simulador); a rotação fixa na direita, como no Painel */
+@media (min-width: 1700px) {
+  .sim-corpo { grid-template-columns: minmax(0, 1fr); }
+  .sim-col { position: fixed; z-index: 5; left: 16px; top: calc(var(--bar-h, 56px) + 16px); bottom: 16px; max-height: none; width: min(440px, calc((100vw - 1100px) / 2 - 28px)); }
+  .sim-col .pn-rail { position: fixed; right: 16px; top: calc(var(--bar-h, 56px) + 16px); bottom: 16px; width: min(300px, calc((100vw - 1100px) / 2 - 28px)); overflow-y: auto; }
+}
+/* tela estreita: a coluna vira uma faixa fixa embaixo (o quadro rola por cima dela, com folga no fim) */
+@media (max-width: 1000px) {
+  .sim-corpo { grid-template-columns: minmax(0, 1fr); padding-bottom: 44vh; }
+  .sim-col { position: fixed; z-index: 20; left: 8px; right: 8px; bottom: 8px; top: auto; max-height: 42vh; padding: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); background: var(--bg); border: 1px solid var(--accent); border-radius: 10px; }
+  .sim-col .pn-rail { display: none; }
+}
+`;
+function estilo() {
+  if (document.getElementById("sim-css")) return;
+  const st = document.createElement("style");
+  st.id = "sim-css";
+  st.textContent = CSS;
+  document.head.appendChild(st);
 }
 
 // ---------- tela ----------
@@ -827,6 +901,7 @@ function ligar() {
           if (L != null) x.L = L + (b.classList.contains("sim-lmais") ? 0.5 : -0.5);
           return desenharBoleto();
         }
+        if (b?.classList.contains("sim-lcasa")) { x.L = null; return desenharBoleto(); }
         if (b?.id === "bol-reg") return registrarReplay();
       }
       const td = t.closest(".sim-painel td[data-aid]");
@@ -862,6 +937,7 @@ function ligar() {
       S.foco = i;
       if (b?.dataset.lado) S.slots[i].lado = S.slots[i].lado === b.dataset.lado ? "" : b.dataset.lado;
       if (b?.classList.contains("sim-limpa")) S.slots[i] = { aid: "", k: "pts", lado: "", palp: "", L: null };
+      if (b?.classList.contains("sim-lcasa")) S.slots[i].L = null;
       if (b?.classList.contains("sim-lmenos") || b?.classList.contains("sim-lmais")) {
         const L = linhaSlot(S.slots[i]);
         if (L != null) S.slots[i].L = L + (b.classList.contains("sim-lmais") ? 0.5 : -0.5);
@@ -883,6 +959,7 @@ function ligar() {
 }
 
 export async function mostrarSimulador(el, espn) {
+  estilo();
   const bar = document.querySelector(".bar"); // a coluna da aposta gruda logo abaixo do cabeçalho fixo
   if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
   if (S.el === el) return; // já montado: o quadro fica como está (o replay volta pausado)
