@@ -86,6 +86,7 @@ function trocarAba(nova) {
   $("#cel").hidden = nova !== "cel";
   document.body.classList.toggle("aba-cel", nova === "cel");
   document.body.classList.toggle("aba-casa", nova === "casa"); // 01/12: a Casa × Painel usa mais largura em tela larga
+  document.body.classList.toggle("aba-sim", nova === "sim"); // 09/12: o Simulador ganha largura para a caixa de aposta ao lado
   $("#casa").hidden = nova !== "casa";
   $("#sim").hidden = nova !== "sim";
   $("#cal").hidden = nova !== "cal";

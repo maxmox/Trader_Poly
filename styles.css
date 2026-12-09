@@ -718,6 +718,53 @@ button.prim:hover { color: var(--panel); filter: brightness(1.1); }
 .sim-tab tr.grupo td { background: var(--bg); text-align: left; }
 .sim-tab-gab td { white-space: nowrap; }
 @media (max-width: 640px) { .sim-info { padding-left: 0; } .sim-slot .sim-palp { width: 100%; } }
+/* Simulador com a caixa de aposta ao lado e o replay (09/12/2026): a coluna da direita gruda na tela, sem rolar a página */
+@media (min-width: 1300px) { body.aba-sim .wrap { max-width: min(1500px, calc(100vw - 32px)); } }
+.sim-modo { display: inline-flex; gap: 4px; align-self: end; }
+.sim-modo button[aria-pressed="true"], .rp-chips button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); font-weight: 700; }
+.sim-corpo { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.sim-main { min-width: 0; }
+.sim-col { position: sticky; top: calc(var(--bar-h, 56px) + 10px); max-height: calc(100vh - var(--bar-h, 56px) - 20px); overflow-y: auto; display: grid; gap: 10px; align-content: start; overscroll-behavior: contain; }
+.sim-col > .panel { margin: 0; padding: 10px 12px; }
+.sim-col .pn-rail { position: static; width: auto; overflow: visible; }
+.sim-col .sim-slot { padding: 6px 2px; }
+.sim-col .sim-slot .sim-j { max-width: none; }
+.sim-col .sim-slot .sim-palp { width: 100%; }
+.sim-col .sim-info { padding-left: 0; }
+.sim-painel td.bol-sel { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+.rp-ctl { display: grid; gap: 7px; }
+.rp-placar { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rp-rel { font-family: var(--display); font-size: 20px; font-variant-numeric: tabular-nums; }
+.rp-linha { display: flex; flex-wrap: wrap; gap: 5px 6px; align-items: center; }
+.rp-chips { display: grid; gap: 3px; margin-top: -4px; }
+.rp-v { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.rp-p { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.rp-chips button { padding: 3px 0; font-size: 12px; min-width: 0; justify-content: center; }
+.rp-op { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.rp-barra { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.rp-barra i { display: block; height: 100%; width: 0; background: var(--accent); }
+.sim-bol { font-size: 13px; }
+.bol-quem { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.bol-quem select { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.bol-quem .bol-x { margin-left: auto; padding: 0 8px; }
+.sim-bol .sim-info { margin: 6px 0; }
+.bol-aposta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0; }
+.bol-reg { display: flex; flex-wrap: wrap; gap: 6px; }
+.bol-reg input { flex: 1 1 120px; min-width: 0; font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.bol-msg { margin: 6px 0 0; color: var(--good); font-size: 12.5px; }
+.bol-ap { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.bol-ap small { display: block; color: var(--ink-3); }
+.bol-ap .bol-ver { margin-top: 3px; padding: 1px 8px; font-size: 12px; }
+.bol-fim { display: grid; gap: 6px; padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.bol-como { margin-top: 8px; font-size: 12px; }
+.bol-como summary { cursor: pointer; color: var(--ink-3); }
+.sim-pfiltro { margin: 4px 0 10px; }
+/* tela estreita: a coluna vira uma faixa fixa embaixo (o quadro rola por cima dela, com folga no fim) */
+@media (max-width: 1000px) {
+  .sim-corpo { grid-template-columns: minmax(0, 1fr); padding-bottom: 44vh; }
+  .sim-col { position: fixed; z-index: 20; left: 8px; right: 8px; bottom: 8px; top: auto; max-height: 42vh; padding: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); background: var(--bg); border: 1px solid var(--accent); border-radius: 10px; }
+  .sim-col .pn-rail { display: none; }
+}
 
 /* Matchup e hierarquia (Painel/Simulador, 18/11/2026) */
 .hq-time { margin: 10px 0 14px; }
