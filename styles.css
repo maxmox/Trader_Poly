@@ -969,3 +969,39 @@ table.fd-jog { min-width: 640px; }
 .fd-sub { margin: 4px 0; font-size: 12.5px; }
 .fd-sub > summary { color: var(--ink-2); }
 .fd-sub table { margin: 4px 0 6px; }
+
+/* Achados dos estudos por time (10/12/2026): chips estilo item do World of Warcraft (js/achados.js). A cor é a raridade;
+   a seta segue a regra do site (verde = Over, vermelho = Under). Fundo escuro nos dois temas, como o item do jogo. */
+:root {
+  --wow-comum: #ffffff; --wow-raro: #0070dd; --wow-epico: #a335ee; --wow-lendario: #ff8000;
+  --wow-bg: #0b0d22; --wow-borda: #9a9ab8; --wow-verde: #1eff00; --wow-amarelo: #ffd100; --wow-vermelho: #ff2020; --wow-cinza: #9d9d9d;
+}
+.wow-chip { --q: var(--wow-comum); display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 5px; border: 1px solid var(--q); border-radius: 3px; background: var(--wow-bg); color: var(--q); font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; cursor: help; box-shadow: inset 0 0 5px color-mix(in srgb, var(--q) 30%, transparent); }
+.wow-chip.q-comum { border-color: color-mix(in srgb, var(--q) 55%, transparent); }
+.wow-chip.q-raro, .wow-tip.q-raro { --q: var(--wow-raro); }
+.wow-chip.q-epico, .wow-tip.q-epico { --q: var(--wow-epico); }
+.wow-chip.q-lendario, .wow-tip.q-lendario { --q: var(--wow-lendario); }
+.wow-chip i { font-style: normal; font-size: 9px; }
+.wow-chip i.o { color: var(--wow-verde); }
+.wow-chip i.u { color: var(--wow-vermelho); }
+.wow-chip.on { border-color: var(--q); animation: wow-brilho 1.6s ease-in-out infinite; }
+@keyframes wow-brilho { 0%, 100% { box-shadow: 0 0 0 1px var(--q), 0 0 10px var(--q); } 50% { box-shadow: 0 0 0 1px var(--q), 0 0 3px var(--q); } }
+@media (prefers-reduced-motion: reduce) { .wow-chip.on { animation: none; box-shadow: 0 0 0 1px var(--q), 0 0 8px var(--q); } }
+.wow-tip { --q: var(--wow-comum); position: fixed; z-index: 9999; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 8px 10px 7px; border: 1px solid var(--wow-borda); border-radius: 5px; background: linear-gradient(180deg, #10143af5, #06081bf5); box-shadow: 0 0 0 1px #000, 0 6px 20px #000b; color: var(--wow-comum); font: 12px/1.4 "Friz Quadrata TT", "Friz Quadrata", Georgia, "Times New Roman", serif; font-variant-numeric: lining-nums tabular-nums; pointer-events: none; }
+.wow-tip[hidden] { display: none; }
+.wow-tip .wt-nome { color: var(--q); font-size: 14px; font-weight: 700; line-height: 1.25; }
+.wow-tip .wt-sub, .wow-tip .wt-dup { display: flex; justify-content: space-between; gap: 12px; }
+.wow-tip .wt-rar { color: var(--q); }
+.wow-tip .wt-dup .o { color: var(--wow-verde); }
+.wow-tip .wt-dup .u { color: var(--wow-vermelho); }
+.wow-tip .wt-req { margin-top: 3px; }
+.wow-tip .wt-req .ok { color: var(--wow-comum); }
+.wow-tip .wt-req .no { color: var(--wow-vermelho); }
+.wow-tip .wt-uso { margin-top: 4px; color: var(--wow-verde); }
+.wow-tip .wt-st { margin-top: 2px; }
+.wow-tip .wt-cinza, .wow-tip .wt-fonte { color: var(--wow-cinza); }
+.wow-tip .wt-fl { margin-top: 4px; color: var(--wow-amarelo); }
+.wow-tip .wt-cuid { margin-top: 3px; color: var(--wow-vermelho); }
+.wow-tip .wt-cuid b { font-weight: 400; }
+.wow-tip .wt-agora { margin-top: 4px; color: var(--wow-verde); font-weight: 700; }
+.wow-tip .wt-fonte { margin-top: 5px; font-size: 10.5px; line-height: 1.35; }

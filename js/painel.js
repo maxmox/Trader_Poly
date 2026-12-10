@@ -3,6 +3,7 @@
 // Atualiza a cada 10 s (30 s até 30/11/2026) pelo box score da ESPN. Base: linha da DraftKings da análise do dia (sem linha: projeção do
 // Edgely) ÷ minutos projetados. Estimativa simples e NÃO calibrada contra linhas ao vivo.
 import { esc } from "./formato.js";
+import { achadosChips, carregarAchados } from "./achados.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe, trechosHoje } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, linhaParada, PARADA_S, justaMista } from "./mercado.js";
@@ -1648,7 +1649,7 @@ function celQuarto(real, esp, q, rel) {
 
 // chips ao lado do nome (rotação, marcador, double-double, hierarquia): o mesmo no quadro do Painel e na aba Celular
 export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, rv, mg, ch, hv }, rel) {
-  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}`;
+  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado" })}`;
 }
 
 function tabelaTime(sigla, linhas, semBase, rel) {
@@ -2353,6 +2354,9 @@ export async function tabelasPainel(esperarCj = true) {
     PAINEL.cal || pegar("data/padroes/calibra_justa.json"),
   ]);
   Object.assign(PAINEL, { pol, cm, cal });
+  // achados dos estudos por time (10/12/2026; cifrado): espera só com o login feito (antes, decifrar aguardaria a senha)
+  const ach = carregarAchados();
+  if (ach && globalThis.TP_ACESSO?.token?.()) await ach;
   if (esperarCj && PAINEL.cjP) await PAINEL.cjP;
 }
 
