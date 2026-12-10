@@ -3,7 +3,7 @@
 // Atualiza a cada 10 s (30 s até 30/11/2026) pelo box score da ESPN. Base: linha da DraftKings da análise do dia (sem linha: projeção do
 // Edgely) ÷ minutos projetados. Estimativa simples e NÃO calibrada contra linhas ao vivo.
 import { esc } from "./formato.js";
-import { achadosChips, carregarAchados } from "./achados.js";
+import { achadosChips, carregarAchados, lootCaixa, lootFimJogo, lootPintar } from "./achados.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe, trechosHoje } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, linhaParada, PARADA_S, justaMista } from "./mercado.js";
@@ -480,6 +480,49 @@ function radarJogo(g, s) {
     if (rv?.chave) out.push({ g, j, rv });
   }
   return out;
+}
+// ---------- Loot (10/12/2026): os chips de achados acesos em TODOS os jogos ao vivo (caixa em achados.js lootCaixa) ----------
+// O jogo aberto entra pelo próprio quadro (chipsJogador); os outros, pelo summary que o radar da rotação busca a cada 30 s
+// (RADAR.sums, o mesmo cache: sem consulta a mais à ESPN). Cada jogo é refeito só quando chega summary novo, um por vez.
+const LOOTJ = { feito: {}, rodando: false };
+export async function lootTodos(dia, espn, gSel, sb = PAINEL.sb) {
+  const ev = Object.fromEntries((sb?.events || []).map((e) => [e.id, e]));
+  const agora = Date.now(), fila = [];
+  for (const g of dia?.jogos || []) {
+    if (g.id === gSel?.id) continue;
+    if (ev[g.id]?.competitions?.[0]?.status?.type?.state !== "in") { lootFimJogo(g.id); continue; }
+    const c = RADAR.sums[g.id];
+    if ((!c || agora - c.em > RADAR_S) && !RADAR.buscando.has(g.id)) {
+      RADAR.buscando.add(g.id);
+      espn(`/summary?event=${g.id}`).then((s) => { RADAR.sums[g.id] = { s, em: Date.now() }; }).catch(() => null).finally(() => RADAR.buscando.delete(g.id));
+    }
+    if (c && (LOOTJ.feito[g.id] || 0) < c.em) fila.push([g, c]);
+  }
+  if (!fila.length || LOOTJ.rodando) return;
+  LOOTJ.rodando = true;
+  try {
+    const mv = await mercadoVivo().catch(() => null);
+    for (const [g, c] of fila) {
+      LOOTJ.feito[g.id] = c.em;
+      lootJogo(g, c.s, mv);
+      await new Promise((r) => setTimeout(r, 0)); // um jogo de cada vez, sem travar a tela
+    }
+    lootPintar();
+  } catch (e) { console.error("loot", e); } finally { LOOTJ.rodando = false; }
+}
+function lootJogo(g, s, mv) {
+  const antes = { mkJ: PAINEL.mkJ, gid: PAINEL.gid, mkSim: PAINEL.mkSim, parada: PAINEL.parada, rail: PAINEL.rail, ctx: PAINEL.ctx };
+  try {
+    PAINEL.mkSim = null;
+    PAINEL.mkJ = linhasDoJogo(mv, g);
+    PAINEL.parada = paradaDe(g.id, s?.header?.competitions?.[0]?.status, s?.plays);
+    const d = dadosJogo(g, s);
+    if (d.st.type?.state !== "in") { lootFimJogo(g.id); return; }
+    for (const p of Object.values(d.porTime).flat()) {
+      const { j, b, x, quadra, mg, rv, tm } = p;
+      achadosChips(j, { rel: d.rel, quadra, b, x, mg, sim: false, linha: (k) => linhaAch(j, x, k), rv, tm, gid: g.id });
+    }
+  } catch (e) { console.error("loot", g.id, e); } finally { Object.assign(PAINEL, antes); }
 }
 function radarRotacao(dia, espn, gSel, sumSel, sb = PAINEL.sb) {
   const ev = Object.fromEntries((sb?.events || []).map((e) => [e.id, e]));
@@ -1660,7 +1703,7 @@ function linhaAch(j, x, k) {
   return null;
 }
 export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, rv, mg, ch, hv, tm }, rel) {
-  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado", linha: (k) => linhaAch(j, x, k), rv, tm })}`;
+  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado", linha: (k) => linhaAch(j, x, k), rv, tm, gid: PAINEL.gid })}`;
 }
 
 function tabelaTime(sigla, linhas, semBase, rel) {
@@ -2397,6 +2440,14 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
       el.querySelector("#pn-vivo").addEventListener("click", (ev) => {
         const al = ev.target.closest("[data-al]"); // alertas da FD (coluna da esquerda): abrir o jogo, só Over, som
         if (al) { ev.preventDefault(); alClique(al.dataset.al, al.dataset.alv); return; }
+        const lj = ev.target.closest("[data-loot-jogo]"); // Loot: achado aceso em outro jogo → abre o jogo
+        if (lj) {
+          PAINEL.sel = lj.dataset.lootJogo;
+          try { localStorage.setItem("traderpoly.painel", PAINEL.sel); } catch { /* sem armazenamento */ }
+          PAINEL.carregando = false;
+          mostrarPainel(PAINEL.args.el, PAINEL.args.dia, PAINEL.args.espn, true);
+          return;
+        }
         const td = ev.target.closest("td[data-aid]");
         if (td) preencher(el.querySelector("#pn-reg"), td.dataset.aid, td.dataset.k);
       });
@@ -2422,9 +2473,10 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     if (ALERTAS_ON) alertasTodos(dia, espn, mv, g, sumG); // alertas da FD de todos os jogos (desligados em 04/12)
     let rr = { rail: "", faixa: "" };
     try { rr = radarRotacao(dia, espn, g, sumG); } catch (e) { console.error("radar da rotação", e); } // nunca derruba o Painel
+    lootTodos(dia, espn, g); // Loot: os outros jogos ao vivo (o aberto entra pelo quadro logo abaixo)
     const corpo = jogoHtml(g, sumG).replace("<!--RADAR-->", rr.faixa);
     const rolagem = vivo.querySelector(".pn-esq")?.scrollTop || 0; // a coluna é refeita a cada 10 s: mantém onde estava
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${rr.rail}${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${rr.rail}${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${lootCaixa("vivo", "loot-rail", g.id)}${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${lootCaixa("vivo", "loot-topo", g.id)}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
     const esq = vivo.querySelector(".pn-esq");
     if (esq) esq.scrollTop = rolagem;
     ligarDetalhes(vivo);

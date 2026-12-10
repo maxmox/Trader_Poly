@@ -99,6 +99,7 @@ export function achadosChips(j, cx) {
     const js = (c.j || []).map((w) => condicoes(w, c, cx));
     const on = vivo && js.some((cs) => cs.length && cs.every(([, ok]) => ok === true));
     A.ult.set(`${j.aid}|${c.id}`, { js, on, vivo, sim: !!cx.sim });
+    lootMarca(j, c, on, cx);
     const [cls] = RAR[c.r];
     const rot = c.r !== "C" || on ? ` · ${esc(c.rot)}` : "";
     return ` <span class="wow-chip q-${cls}${on ? " on" : ""}" data-ach="${esc(c.id)}" data-ach-aid="${esc(String(j.aid))}" tabindex="0"><i class="${c.lado === "O" ? "o" : "u"}">${c.lado === "O" ? "▲" : "▼"}</i>${NOME_K[c.k]?.[0] || c.k}${rot}</span>`;
@@ -107,6 +108,69 @@ export function achadosChips(j, cx) {
 
 // estado do último desenho de cada chip (auditoria/testes: janelas, condições e se acendeu)
 export const achadosEstado = () => A.ult;
+
+// ---------- Loot (10/12/2026, pedido do usuário: "uma caixa chamada loot: sempre que alguma estratégia aparecer ela
+// aparece lá; se apagar, some 15 s depois") ----------
+// Registro dos chips ACESOS. "vivo" = todos os jogos ao vivo (Painel e Celular): o jogo aberto entra pelo próprio quadro
+// (chipsJogador → achadosChips com cx.gid) e os outros pelo summary do radar da rotação (painel.js lootTodos). "sim" = o
+// jogo do Simulador. Apagou: fica 15 s esmaecido, com a contagem, e some. Jogo sem atualização há 75 s conta como apagado.
+const LOOT = { vivo: new Map(), sim: new Map(), simG: null };
+const LOOT_FICA = 15e3, LOOT_VELHO = 75e3, LOOT_NOVO = 5e3;
+const relTxt = (rel) => {
+  const p = rel?.p || 0;
+  return p >= 1 && p <= 4 ? `Q${p} ${mmss(Math.max(0, Math.round(720 * p - rel.t)))}` : p > 4 ? "prorrogação" : "";
+};
+function lootMarca(j, c, on, cx) {
+  const gid = String(cx.gid ?? "");
+  if (cx.sim && LOOT.simG !== gid) { LOOT.sim.clear(); LOOT.simG = gid; }
+  const reg = cx.sim ? LOOT.sim : LOOT.vivo, key = `${gid}|${j.aid}|${c.id}`, e = reg.get(key), agora = Date.now();
+  if (on) {
+    if (!e || e.apagou) reg.set(key, { c, aid: String(j.aid), nome: j.nome, time: j.time || c.time, gid, desde: agora, quando: relTxt(cx.rel), visto: agora, apagou: null });
+    else e.visto = agora;
+  } else if (e && !e.apagou) e.apagou = agora;
+}
+// jogo que saiu do ar (acabou): tudo dele começa a apagar
+export function lootFimJogo(gid) {
+  const agora = Date.now();
+  for (const e of LOOT.vivo.values()) if (e.gid === String(gid) && !e.apagou) e.apagou = agora;
+}
+function lootLista(tipo) {
+  const reg = LOOT[tipo], agora = Date.now(), out = [];
+  for (const [k, e] of reg) {
+    if (!e.apagou && tipo === "vivo" && agora - e.visto > LOOT_VELHO) e.apagou = agora;
+    if (e.apagou && agora - e.apagou >= LOOT_FICA) { reg.delete(k); continue; }
+    out.push(e);
+  }
+  return out.sort((a, b) => (!!a.apagou - !!b.apagou) || ORDEM[a.c.r] - ORDEM[b.c.r] || b.desde - a.desde);
+}
+function lootHtml(tipo, selG) {
+  const l = lootLista(tipo), agora = Date.now(), n = l.filter((e) => !e.apagou).length;
+  const it = (e) => {
+    const [cls] = RAR[e.c.r], over = e.c.lado === "O";
+    const outro = tipo === "vivo" && selG && e.gid !== selG;
+    const fim = e.apagou ? `<span class="loot-t">apaga em ${Math.max(1, Math.ceil((LOOT_FICA - (agora - e.apagou)) / 1000))} s</span>`
+      : outro ? `<button type="button" class="loot-abrir" data-loot-jogo="${esc(e.gid)}" title="abrir o jogo">abrir</button>` : "";
+    return `<li class="loot-it q-${cls}${e.apagou ? " apagando" : agora - e.desde < LOOT_NOVO ? " novo" : ""}" data-ach="${esc(e.c.id)}" data-ach-aid="${esc(e.aid)}" tabindex="0">
+      <span class="loot-ic"><i class="${over ? "o" : "u"}">${over ? "▲" : "▼"}</i>${NOME_K[e.c.k]?.[0] || esc(e.c.k)}</span>
+      <span class="loot-tx"><b>${esc(e.c.titulo)}</b><small>${esc(e.nome)} · ${esc(e.time)}${e.quando ? ` · desde ${esc(e.quando)}` : ""}</small></span>${fim}</li>`;
+  };
+  return `<div class="loot-cab"><span>Loot</span><small>${n ? `${n} aceso${n > 1 ? "s" : ""}` : "nada aceso"}</small></div>${l.length
+    ? `<ul class="loot-l">${l.map(it).join("")}</ul>`
+    : `<p class="loot-vazio">${tipo === "sim" ? "Nenhum achado aceso neste momento do jogo." : "Nenhum achado aceso agora. Quando a janela de um chip abrir em qualquer jogo ao vivo, ele cai aqui."}</p>`}`;
+}
+// a caixa (Painel: coluna da direita e topo; Celular; Simulador); selG = o jogo aberto (os outros ganham "abrir")
+export const lootCaixa = (tipo, cls = "", selG = "") =>
+  `<div class="loot ${cls}" data-loot="${tipo}"${selG ? ` data-loot-sel="${esc(String(selG))}"` : ""}>${lootHtml(tipo, selG ? String(selG) : "")}</div>`;
+const LOOT_HTML = new WeakMap();
+// repinta as caixas na tela (a contagem de 15 s anda a cada segundo; só troca o HTML quando muda)
+export function lootPintar() {
+  if (typeof document === "undefined") return;
+  for (const el of document.querySelectorAll("[data-loot]")) {
+    const h = lootHtml(el.dataset.loot, el.dataset.lootSel || "");
+    if (LOOT_HTML.get(el) !== h) { el.innerHTML = h; LOOT_HTML.set(el, h); }
+  }
+}
+if (typeof document !== "undefined") setInterval(lootPintar, 1000);
 
 // ---------- o quadro do item (tooltip estilo WoW) ----------
 export function htmlTip(c, st) {
@@ -166,20 +230,20 @@ function esconder() {
 if (typeof document !== "undefined") {
   // o Painel refaz o quadro a cada 10 s: o chip sob o mouse é outro elemento, mas o mesmo achado (data-ach)
   document.addEventListener("mousemove", (ev) => {
-    const chip = ev.target?.closest?.(".wow-chip");
+    const chip = ev.target?.closest?.(".wow-chip, .loot-it");
     if (chip) mostrar(chip, ev.clientX, ev.clientY); else esconder();
   }, { passive: true });
   // toque (celular): abre embaixo do chip; tocar fora fecha
   document.addEventListener("click", (ev) => {
-    const chip = ev.target?.closest?.(".wow-chip");
-    if (!chip) return esconder();
+    const chip = ev.target?.closest?.(".wow-chip, .loot-it");
+    if (!chip || ev.target.closest(".loot-abrir")) return esconder();
     const r = chip.getBoundingClientRect();
     mostrar(chip, r.left, r.bottom);
   });
   document.addEventListener("focusin", (ev) => {
-    const chip = ev.target?.closest?.(".wow-chip");
+    const chip = ev.target?.closest?.(".wow-chip, .loot-it");
     if (chip) { const r = chip.getBoundingClientRect(); mostrar(chip, r.left, r.bottom); }
   });
-  document.addEventListener("focusout", (ev) => { if (ev.target?.closest?.(".wow-chip")) esconder(); });
+  document.addEventListener("focusout", (ev) => { if (ev.target?.closest?.(".wow-chip, .loot-it")) esconder(); });
   addEventListener("scroll", esconder, { passive: true, capture: true });
 }

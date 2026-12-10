@@ -6,8 +6,9 @@
 import { esc } from "./formato.js";
 import {
   ESTATS, dadosJogo, chipsJogador, cenarioJogo, tabelasPainel, horaAnalise, seloMin, confMin, paradaDe, quandoPainel,
-  rotacaoChip, atualizarMercado,
+  rotacaoChip, atualizarMercado, lootTodos,
 } from "./painel.js";
+import { lootCaixa } from "./achados.js";
 
 const num = (v, c = 1) => (v == null || !isFinite(v) ? "–" : Number(v).toFixed(c).replace(".", ","));
 const nomeCurto = (n) => String(n).split(" ").filter((w) => !/^(Jr\.?|Sr\.?|II|III|IV)$/.test(w)).slice(-1)[0] || n;
@@ -140,6 +141,7 @@ export async function mostrarCelular(el, dia, espn, forcar = false) {
       vivoEl.addEventListener("click", (ev) => {
         const b = ev.target.closest("button");
         if (b && vivoEl.contains(b)) {
+          if (b.dataset.lootJogo) { CEL.sel = b.dataset.lootJogo; try { localStorage.setItem("traderpoly.cel.jogo", CEL.sel); } catch { /* */ } CEL.abertos.clear(); return redesenhar(true); }
           if (b.dataset.celJogo) { CEL.sel = b.dataset.celJogo; try { localStorage.setItem("traderpoly.cel.jogo", CEL.sel); } catch { /* */ } CEL.abertos.clear(); return redesenhar(true); }
           if (b.dataset.celTime) { CEL.op.time = b.dataset.celTime; guardar(); return redesenhar(); }
           if (b.dataset.celQuadra != null) { CEL.op.quadra = !CEL.op.quadra; guardar(); return redesenhar(); }
@@ -171,7 +173,9 @@ export async function mostrarCelular(el, dia, espn, forcar = false) {
     const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     // o redesenho a cada 10 s não pode jogar a tela para o topo nem a faixa de jogos para o começo
     const rolagem = scrollY, faixa = vivo.querySelector(".cel-jogos")?.scrollLeft, mesmo = CEL.ultimo === g.id;
-    vivo.innerHTML = `${faixaJogos(dia)}${celularHtml(g, sumG, CEL.parada)}<p class="cel-rodape muted">atualizado às ${hora} (a cada 10 s) · análise das ${horaAnalise(dia)} · toque no jogador para detalhes e no chip para ver o que ele diz · a mesma conta do Painel</p>`;
+    const corpo = celularHtml(g, sumG, CEL.parada); // antes do Loot: o jogo aberto acende/apaga os chips aqui
+    lootTodos(dia, espn, g, CEL.sb); // Loot: os outros jogos ao vivo
+    vivo.innerHTML = `${faixaJogos(dia)}${lootCaixa("vivo", "loot-cel", g.id)}${corpo}<p class="cel-rodape muted">atualizado às ${hora} (a cada 10 s) · análise das ${horaAnalise(dia)} · toque no jogador para detalhes e no chip para ver o que ele diz · a mesma conta do Painel</p>`;
     scrollTo(0, rolagem);
     const fx = vivo.querySelector(".cel-jogos"), bt = fx?.querySelector('button[aria-pressed="true"]');
     if (fx) fx.scrollLeft = mesmo && faixa != null ? faixa : bt ? bt.offsetLeft - (fx.clientWidth - bt.offsetWidth) / 2 : 0;

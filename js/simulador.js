@@ -14,6 +14,7 @@
 import { esc } from "./formato.js";
 import { ESTATS, lerBox, tabelasPainel, painelCongelado, ligarDetalhes, chanceJusta, calJog, calJogHtml, mercadoSim } from "./painel.js";
 import { contarAte, segundosPorPeriodo, tempoDe } from "./jogada.js";
+import { lootCaixa, lootPintar } from "./achados.js";
 
 export const MOMENTOS = [
   { k: "q1m", nome: "Q1 · 6:00", t: 360, p: 1 },
@@ -260,7 +261,7 @@ async function abrir(q) {
       <small class="muted">análise de ${esc(hora)} (antes do início)${q.repetido ? " · todos os jogos deste filtro já apareceram: este é outro momento de um jogo que você já viu" : ""}</small></div>
     <div class="sim-painel">${r.html}</div>
     <div id="sim-gab"></div></div>
-    <div class="sim-col"><div id="sim-ap" class="panel sim-bol"></div><aside class="pn-rail pn-dir">${r.rail || ""}</aside></div></div>`;
+    <div class="sim-col">${lootCaixa("sim", "loot-sim")}<div id="sim-ap" class="panel sim-bol"></div><aside class="pn-rail pn-dir">${r.rail || ""}</aside></div></div>`;
   ligarDetalhes(area);
   desenharApostas();
   return true;
@@ -354,7 +355,7 @@ async function abrirReplay(j, salvo = null) {
       <div class="rp-linha"><button type="button" id="rp-play" class="prim"></button><label class="rp-op"><input type="checkbox" id="rp-pausa"> parar no fim de cada quarto (e nos pulos)</label></div>
       <small class="muted">velocidade</small><div class="rp-chips rp-v">${vel}</div>
       <small class="muted">pular (minutos de jogo)</small><div class="rp-chips rp-p">${pul}</div></div>
-    <div id="sim-bol" class="panel sim-bol"></div><aside class="pn-rail pn-dir" id="sim-rail"></aside></div></div>`;
+    ${lootCaixa("sim", "loot-sim")}<div id="sim-bol" class="panel sim-bol"></div><aside class="pn-rail pn-dir" id="sim-rail"></aside></div></div>`;
   desenharReplay(true);
   guardarRp();
   S.timer = setInterval(tick, 250);
@@ -379,6 +380,7 @@ function desenharReplay(forcar = false) {
   ligarDetalhes(pn);
   const rail = S.el.querySelector("#sim-rail");
   if (rail) rail.innerHTML = S.q.r.rail || "";
+  lootPintar(); // Loot do Simulador: os chips acesos neste momento do replay
   marcarCelula();
   rp.desenhado = performance.now();
   rp.tDesenho = Math.floor(rp.t);
