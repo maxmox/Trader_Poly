@@ -61,7 +61,7 @@ function condicoes(w, c, cx) {
     const [lo, hi] = w.pm;
     out.push([hi < 0 ? `perdendo por ${-hi}+` : `vencendo por ${lo}+`, mg == null ? null : mg >= lo && mg <= hi]);
   }
-  const e = x?.est?.[c.k], linha = e?.mk?.L ?? null;
+  const e = x?.est?.[c.k], linha = cx.linha ? cx.linha(c.k) : e?.mk?.L ?? null;
   if (w.L != null) out.push([`linha ao vivo ≥ ${vg(w.L)}`, linha == null ? null : linha >= w.L]);
   if (w.dL != null) out.push([`linha ≥ pré + ${vg(w.dL)}`, linha == null || e?.pre == null ? null : linha >= e.pre + w.dL]);
   if (w.rmax != null || w.rmin != null) {
@@ -70,10 +70,14 @@ function condicoes(w, c, cx) {
     if (w.rmin != null) out.push([`ritmo ≥ ${vg(w.rmin)}`, r == null ? null : r >= w.rmin]);
   }
   if (w.pf) out.push([`${w.pf}+ faltas`, (b?.pf ?? 0) >= w.pf]);
+  if (w.tr) {
+    const [lo, hi] = w.tr, rv = cx.rv;
+    out.push([`em quadra há ${hi >= 99 ? `${lo}+` : `${lo}–${hi}`} min seguidos`, !rv ? null : rv.quadra && rv.dur >= lo * 60 && rv.dur < (hi + 1) * 60]);
+  }
   return out;
 }
 
-// cx = { rel, quadra, b (box), x (estimar: est[k].feito/deveria/pre/mk.L), mg (placar do time dele), sim }
+// cx = { rel, quadra, b (box), x (estimar: est[k].feito/deveria/pre/mk.L), mg (placar do time dele), sim, linha(k), rv (rotVivo: dur do trecho) }
 export function achadosChips(j, cx) {
   const l = A.aid.get(String(j?.aid));
   if (!l?.length) return "";
@@ -106,7 +110,7 @@ export function htmlTip(c, st) {
     ${c.pq ? `<div class="wt-fl">"${esc(c.pq)}"</div>` : ""}
     ${lin("Cuidado:", c.cuid, "wt-cuid")}
     ${st?.on ? '<div class="wt-agora">● Na janela agora</div>' : ""}
-    <div class="wt-fonte">${nomeR}: ${def}<br>Estudo do ${esc(c.time)} (09/12/2026); ROI contra o cego do mesmo jogador, 1 entrada por jogo, linha limpa.${st?.sim ? "<br>No Simulador o jogo é de 2026-27: está dentro da amostra do estudo." : ""}</div>`;
+    <div class="wt-fonte">${nomeR}: ${def}<br>Estudo do ${esc(c.time)} (${esc(A.d?.datas?.[c.time] || "09/12/2026")}); ROI contra o cego do mesmo jogador, 1 entrada por jogo, linha limpa.${st?.sim ? "<br>No Simulador o jogo é de 2026-27: está dentro da amostra do estudo." : ""}</div>`;
 }
 
 const T = { el: null, chave: null };

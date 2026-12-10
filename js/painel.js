@@ -1648,8 +1648,19 @@ function celQuarto(real, esp, q, rel) {
 }
 
 // chips ao lado do nome (rotação, marcador, double-double, hierarquia): o mesmo no quadro do Painel e na aba Celular
+// linha da casa agora para os chips de achados (10/12): a da mistura, a que espera (velha/lance/parada: é justamente
+// logo depois do lance dele que a linha estica) ou a crua do Simulador / do mercado ao vivo
+function linhaAch(j, x, k) {
+  const e = x?.est?.[k];
+  if (e?.mk?.L != null) return e.mk.L;
+  if (e?.mkEspera?.L != null) return e.mkEspera.L;
+  if (PAINEL.mkSim) { const v = (PAINEL.mkSim[j.aid] ?? PAINEL.mkSim[String(j.aid)])?.[k]; return v?.[1] ?? null; }
+  const f = PAINEL.mkJ?.j?.[j.aid] ?? PAINEL.mkJ?.j?.[String(j.aid)];
+  for (const casa of ["fd", "dk"]) { const sl = semMargemLinha(f?.[casa]?.[k]); if (sl?.L != null) return sl.L; }
+  return null;
+}
 export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, rv, mg, ch, hv }, rel) {
-  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado" })}`;
+  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado", linha: (k) => linhaAch(j, x, k), rv })}`;
 }
 
 function tabelaTime(sigla, linhas, semBase, rel) {
