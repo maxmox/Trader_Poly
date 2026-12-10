@@ -70,6 +70,19 @@ function condicoes(w, c, cx) {
     if (w.rmin != null) out.push([`ritmo ≥ ${vg(w.rmin)}`, r == null ? null : r >= w.rmin]);
   }
   if (w.pf) out.push([`${w.pf}+ faltas`, (b?.pf ?? 0) >= w.pf]);
+  // companheiro (10/12): o time dele no mesmo quadro (cx.tm = jogadores do time que jogam hoje; fora do jogo = ausente)
+  if (w.cq || w.cc || w.cb || w.sem || w.cj) {
+    const tm = (aid) => (cx.tm ? cx.tm.find((q) => String(q.j.aid) === String(aid)) ?? false : null);
+    if (w.cq) {
+      const [aid, r, nome] = w.cq, q = tm(aid), e2 = q ? q.x?.est?.pts : null;
+      const rr = e2 && e2.deveria >= 0.5 ? e2.feito / e2.deveria : null;
+      out.push([`${nome} quente (ritmo ≥ ${vg(r)})`, q === null ? null : !q ? false : rr == null ? null : rr >= r]);
+    }
+    if (w.cc) { const [aid, nome] = w.cc, q = tm(aid); out.push([`${nome} em quadra`, q === null ? null : !q ? false : q.quadra == null ? null : q.quadra === true]); }
+    if (w.cb) { const [aid, nome] = w.cb, q = tm(aid); out.push([`${nome} no banco`, q === null ? null : !q ? false : q.quadra == null ? null : q.quadra === false]); }
+    if (w.sem) { const [aid, nome] = w.sem, q = tm(aid); out.push([`sem o ${nome}`, q === null ? null : !q]); }
+    if (w.cj) { const [aid, nome] = w.cj, q = tm(aid); out.push([`com o ${nome} jogando`, q === null ? null : !!q]); }
+  }
   if (w.tr) {
     const [lo, hi] = w.tr, rv = cx.rv;
     out.push([`em quadra há ${hi >= 99 ? `${lo}+` : `${lo}–${hi}`} min seguidos`, !rv ? null : rv.quadra && rv.dur >= lo * 60 && rv.dur < (hi + 1) * 60]);
@@ -77,7 +90,7 @@ function condicoes(w, c, cx) {
   return out;
 }
 
-// cx = { rel, quadra, b (box), x (estimar: est[k].feito/deveria/pre/mk.L), mg (placar do time dele), sim, linha(k), rv (rotVivo: dur do trecho) }
+// cx = { rel, quadra, b (box), x (estimar: est[k].feito/deveria/pre/mk.L), mg (placar do time dele), sim, linha(k), rv (rotVivo: dur do trecho), tm (o time dele) }
 export function achadosChips(j, cx) {
   const l = A.aid.get(String(j?.aid));
   if (!l?.length) return "";
@@ -91,6 +104,9 @@ export function achadosChips(j, cx) {
     return ` <span class="wow-chip q-${cls}${on ? " on" : ""}" data-ach="${esc(c.id)}" data-ach-aid="${esc(String(j.aid))}" tabindex="0"><i class="${c.lado === "O" ? "o" : "u"}">${c.lado === "O" ? "▲" : "▼"}</i>${NOME_K[c.k]?.[0] || c.k}${rot}</span>`;
   }).join("");
 }
+
+// estado do último desenho de cada chip (auditoria/testes: janelas, condições e se acendeu)
+export const achadosEstado = () => A.ult;
 
 // ---------- o quadro do item (tooltip estilo WoW) ----------
 export function htmlTip(c, st) {

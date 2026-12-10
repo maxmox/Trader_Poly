@@ -1659,8 +1659,8 @@ function linhaAch(j, x, k) {
   for (const casa of ["fd", "dk"]) { const sl = semMargemLinha(f?.[casa]?.[k]); if (sl?.L != null) return sl.L; }
   return null;
 }
-export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, rv, mg, ch, hv }, rel) {
-  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado", linha: (k) => linhaAch(j, x, k), rv })}`;
+export function chipsJogador({ j, b, x, quadra, mq, rot, rinfo, rv, mg, ch, hv, tm }, rel) {
+  return `${rv && !rel.fim ? rotBarra(rv, j.nome) : rotacaoChip(rot)}${matchupChip(j, x, rel, mg, { ch, tit: !!b?.starter || minEspDe(j) >= 28 })}${cacaChip(j, b, rel, null, { quadra, mg, rinfo, jog: mq ? mq.reduce((a, v) => a + v, 0) : null })}${hierChip(hv)}${achadosChips(j, { rel, quadra, b, x, mg, sim: PAINEL.parada === "quadro congelado", linha: (k) => linhaAch(j, x, k), rv, tm })}`;
 }
 
 function tabelaTime(sigla, linhas, semBase, rel) {
@@ -1937,6 +1937,7 @@ export function dadosJogo(g, s) {
   // hierarquia ao vivo (18/11): arremessos e pontos de hoje ÷ o normal dele por minuto (últimos 30 jogos)
   const contHoje = contarAte(plays, 99);
   for (const p of Object.values(porTime).flat()) p.hv = hierVivo(p.j, p.b, contHoje[String(p.j.aid)], p.x);
+  for (const p of Object.values(porTime).flat()) p.tm = porTime[p.j.time]; // chips de achados: o companheiro (quente, em quadra, fora)
   const semBase = Object.entries(box).filter(([id, b]) => !vistos.has(id) && !b.dnp && b.min > 0).map(([, b]) => b);
   return { comp, st, rel, box, placar, plays, porTime, chance, lista, contHoje, semBase, margemDe };
 }
