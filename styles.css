@@ -1005,3 +1005,136 @@ table.fd-jog { min-width: 640px; }
 .wow-tip .wt-cuid b { font-weight: 400; }
 .wow-tip .wt-agora { margin-top: 4px; color: var(--wow-verde); font-weight: 700; }
 .wow-tip .wt-fonte { margin-top: 5px; font-size: 10.5px; line-height: 1.35; }
+
+/* Tomo dos Times (times.html + js/times.js, 10/12/2026): resumo de cada estudo por time, no tema do World of Warcraft
+   (diário de encontros). Fundo escuro nos dois temas; qualidade dos itens = cor (cinza, comum, raro, épico, lendário). */
+:root {
+  --wow-ouro: #d9b35b; --wow-ouro-2: #6f5822; --wow-papel: #141933; --wow-papel-2: #0a0d22; --wow-ceu: #1d2452;
+  --wow-texto: #ece6d2; --wow-texto-2: #a9a390; --wow-sombra: #000000;
+}
+body.tomo { background: radial-gradient(ellipse at 50% 0, var(--wow-ceu), var(--wow-papel-2) 70%) fixed; }
+.tm { color: var(--wow-texto); --serif: "Friz Quadrata TT", "Friz Quadrata", Georgia, "Times New Roman", serif; max-width: 1200px; font-variant-numeric: lining-nums tabular-nums; }
+.tm h1, .tm h2, .tm h3, .tm h4 { font-family: var(--serif); color: var(--wow-ouro); letter-spacing: .2px; text-shadow: 0 1px 2px var(--wow-sombra); }
+.tm h1 { font-size: 30px; margin: 6px 0 4px; }
+.tm .lede, .tm .muted { color: var(--wow-texto-2); }
+.tm code { font: 11.5px "JetBrains Mono", monospace; color: var(--wow-texto-2); }
+.tm .o { color: var(--wow-verde); }
+.tm .u { color: var(--wow-vermelho); }
+.tm .q-cinza { --q: var(--wow-cinza); } .tm .q-comum { --q: var(--wow-comum); } .tm .q-raro { --q: var(--wow-raro); }
+.tm .q-epico { --q: var(--wow-epico); } .tm .q-lendario { --q: var(--wow-lendario); } .tm .q-mito { --q: var(--wow-vermelho); }
+.tm-gema { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; background: var(--q); transform: rotate(45deg); box-shadow: 0 0 6px var(--q); }
+.tm-legenda { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 12px 0 18px; font-size: 12.5px; }
+.tm-legenda > span { display: inline-flex; align-items: center; }
+.tm-legenda b { color: var(--q); font-family: var(--serif); }
+.tm-legenda em { font-style: normal; color: var(--wow-texto-2); margin-left: 4px; }
+
+/* os 30 portais */
+.tm-portais { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-bottom: 20px; }
+.tm-portal { padding: 6px 7px 5px; border: 1px solid var(--wow-ouro-2); border-radius: 6px; background: linear-gradient(180deg, var(--wow-papel), var(--wow-papel-2)); color: var(--wow-texto); font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.tm-portal b { display: block; font: 700 15px var(--serif); color: var(--wow-ouro); }
+.tm-portal small { display: block; overflow: hidden; color: var(--wow-texto-2); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
+.tm-portal:hover, .tm-portal:focus-visible { border-color: var(--wow-ouro); outline: none; }
+.tm-portal[aria-pressed="true"] { border-color: var(--wow-ouro); box-shadow: 0 0 0 1px var(--wow-ouro), 0 0 14px color-mix(in srgb, var(--wow-ouro) 45%, transparent); }
+.tm-gemas { display: flex; flex-wrap: wrap; gap: 2px 7px; margin-top: 4px; font-size: 10.5px; }
+.tm-gemas > span { display: inline-flex; align-items: center; color: var(--q); }
+.tm-gemas .tm-gema { width: 6px; height: 6px; margin-right: 4px; }
+
+/* cabeçalho do time */
+.tm-banner { display: flex; align-items: center; gap: 18px; padding: 16px 20px; border: 1px solid var(--wow-ouro-2); border-radius: 8px 8px 0 0; background: linear-gradient(120deg, var(--wow-ceu), var(--wow-papel-2) 75%); box-shadow: inset 0 0 0 1px var(--wow-sombra), inset 0 0 40px color-mix(in srgb, var(--wow-sombra) 50%, transparent); scroll-margin-top: 70px; }
+.tm-brasao { flex: none; display: grid; place-items: center; width: 66px; height: 76px; padding-bottom: 8px; background: linear-gradient(180deg, var(--wow-ouro), var(--wow-ouro-2)); clip-path: polygon(50% 100%, 0 76%, 0 0, 100% 0, 100% 76%); color: var(--wow-papel-2); font: 800 17px var(--serif); }
+.tm-banner h2 { margin: 0; font-size: 27px; }
+.tm-base { margin: 4px 0 8px; color: var(--wow-texto-2); font-size: 13px; line-height: 1.45; }
+.tm-resumo { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.tm-resumo > span { display: inline-flex; align-items: center; color: var(--q); }
+
+/* abas */
+.tm-abas { display: flex; gap: 3px; padding: 8px 10px 0; overflow-x: auto; border-inline: 1px solid var(--wow-ouro-2); background: var(--wow-papel-2); }
+.tm-aba { padding: 7px 15px 6px; border: 1px solid var(--wow-ouro-2); border-bottom: none; border-radius: 6px 6px 0 0; background: var(--wow-papel-2); color: var(--wow-texto-2); font: 600 14px var(--serif); white-space: nowrap; cursor: pointer; }
+.tm-aba span { color: var(--wow-texto-2); font-size: 11.5px; }
+.tm-aba:hover { color: var(--wow-texto); }
+.tm-aba[aria-selected="true"] { background: var(--wow-papel); color: var(--wow-ouro); box-shadow: inset 0 2px 0 var(--wow-ouro); }
+.tm-pag { padding: 16px 20px 22px; border: 1px solid var(--wow-ouro-2); border-radius: 0 0 8px 8px; background: var(--wow-papel); margin-bottom: 30px; }
+.tm-pag h3 { display: flex; align-items: center; gap: 2px; margin: 22px 0 6px; font-size: 18px; color: var(--q, var(--wow-ouro)); }
+.tm-pag h3:first-child { margin-top: 0; }
+.tm-pag h3::after { content: ""; flex: 1; height: 1px; margin-left: 10px; background: linear-gradient(90deg, var(--wow-ouro-2), transparent); }
+.tm-dica { margin: 0 0 10px; color: var(--wow-texto-2); font-size: 12.5px; }
+
+/* habilidades (mecânicas do técnico) */
+.tm-habs { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.tm-hab { display: grid; grid-template-columns: 42px 1fr; gap: 11px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--wow-ouro-2) 75%, transparent); border-radius: 6px; background: var(--wow-papel-2); }
+.tm-icone { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--wow-ouro); border-radius: 4px; background: radial-gradient(circle at 35% 30%, var(--wow-ceu), var(--wow-papel-2)); box-shadow: inset 0 0 8px var(--wow-sombra), 0 0 0 1px var(--wow-sombra); font-size: 20px; }
+.tm-nome { display: block; margin-bottom: 2px; color: var(--wow-ouro); font: 700 14.5px var(--serif); }
+.tm-hab p { margin: 0; font-size: 13px; line-height: 1.5; }
+.tm-hab ul, .tm-it ul, .tm-fase ul { margin: 4px 0 0; padding-left: 16px; color: var(--wow-texto-2); font-size: 12.5px; line-height: 1.45; }
+.tm-atalhos { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm-atalho { display: inline-flex; align-items: center; padding: 5px 11px; border: 1px solid color-mix(in srgb, var(--q) 55%, transparent); border-radius: 4px; background: var(--wow-papel-2); color: var(--q); font: 600 13px var(--serif); cursor: pointer; }
+.tm-atalho:hover { border-color: var(--q); box-shadow: 0 0 8px color-mix(in srgb, var(--q) 40%, transparent); }
+
+/* saque: itens no quadro do jogo */
+.tm-saque { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 10px; align-items: start; }
+.tm-item { --q: var(--wow-comum); padding: 9px 12px 9px; border: 1px solid color-mix(in srgb, var(--q) 45%, var(--wow-borda)); border-radius: 5px; background: linear-gradient(180deg, var(--wow-papel), var(--wow-bg)); box-shadow: 0 0 0 1px var(--wow-sombra), inset 0 0 16px color-mix(in srgb, var(--q) 13%, transparent); color: var(--wow-comum); font: 12.5px/1.45 var(--serif); }
+.tm-item .ti-nome { color: var(--q); font-size: 14.5px; font-weight: 700; line-height: 1.25; }
+.tm-item .ti-sub { display: flex; justify-content: space-between; gap: 12px; }
+.tm-item .ti-rar { color: var(--q); }
+.tm-item .ti-lin { margin-top: 3px; }
+.tm-item .ti-lin > b { color: var(--wow-ouro); font-weight: 400; }
+.tm-item .ti-fl { margin-top: 5px; color: var(--wow-amarelo); }
+.tm-item .ti-cuid { margin-top: 4px; color: color-mix(in srgb, var(--wow-vermelho) 75%, var(--wow-comum)); }
+.tm-grupo { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 4px; margin: 18px 0 8px; color: var(--q); font-size: 15.5px; }
+.tm-grupo .tm-gema { align-self: center; }
+.tm-grupo small { margin-left: 8px; color: var(--wow-texto-2); font: 400 12px "Public Sans", sans-serif; }
+.tm-filtro { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 6px; }
+.tm-filtro button { padding: 3px 10px; border: 1px solid var(--wow-ouro-2); border-radius: 99px; background: var(--wow-papel-2); color: var(--wow-texto-2); font: 500 12px "Public Sans", sans-serif; cursor: pointer; }
+.tm-filtro button span { color: var(--wow-ouro); }
+.tm-filtro button[aria-pressed="true"] { border-color: var(--wow-ouro); color: var(--wow-texto); background: var(--wow-ceu); }
+
+/* rotação */
+.tm-rolar { overflow-x: auto; }
+.tm-rot { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tm-rot th { padding: 5px 7px; border-bottom: 1px solid var(--wow-ouro-2); color: var(--wow-ouro); font: 600 12.5px var(--serif); text-align: left; white-space: nowrap; }
+.tm-rot td { padding: 4px 7px; border-bottom: 1px solid color-mix(in srgb, var(--wow-ouro-2) 35%, transparent); white-space: nowrap; }
+.tm-rot tr.tit .nm { color: var(--wow-ouro); }
+.tm-rot td.q { min-width: 84px; }
+.tm-rot th { text-transform: none; }
+.tm-qc { display: flex; align-items: center; gap: 5px; }
+.tm-qv { flex: 1; display: block; height: 9px; border-radius: 2px; background: color-mix(in srgb, var(--wow-ouro-2) 22%, transparent); }
+.tm-barra { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--wow-ouro-2), var(--wow-ouro)); box-shadow: 0 0 6px color-mix(in srgb, var(--wow-ouro) 35%, transparent); }
+.tm-qc em { width: 24px; color: var(--wow-texto); font-style: normal; font-size: 11.5px; text-align: right; }
+.tm-mini { display: inline-block; width: 34px; height: 5px; margin-right: 6px; vertical-align: middle; border-radius: 2px; background: color-mix(in srgb, var(--wow-texto-2) 22%, transparent); }
+.tm-mini span { display: block; height: 100%; border-radius: 2px; background: var(--wow-texto-2); }
+.tm-fec.rei { color: var(--wow-ouro); font-weight: 700; }
+.tm-fec.rei .tm-mini span { background: var(--wow-ouro); }
+.tm-fases { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tm-fase { padding: 9px 11px; border: 1px solid var(--wow-ouro-2); border-radius: 6px; background: var(--wow-papel-2); font-size: 12.5px; line-height: 1.5; }
+.tm-fase h4 { margin: 0 0 4px; font-size: 16px; }
+.tm-fase p { margin: 0 0 5px; }
+
+/* saberes */
+.tm-lista { display: grid; gap: 6px; }
+.tm-it { --q: var(--wow-comum); padding: 7px 11px; border-left: 3px solid var(--q); border-radius: 0 5px 5px 0; background: var(--wow-papel-2); font-size: 13px; line-height: 1.5; }
+.tm-it b { color: var(--q); }
+.tm-it.q-cinza { color: color-mix(in srgb, var(--wow-texto) 80%, var(--wow-cinza)); }
+.tm-it summary { cursor: pointer; list-style: none; }
+.tm-it summary::-webkit-details-marker { display: none; }
+.tm-it summary::after { content: " ▸ mais"; color: var(--wow-ouro); font-size: 11.5px; }
+.tm-it[open] summary::after { content: " ▾"; }
+.tm-mais { margin-top: 4px; color: var(--wow-texto-2); }
+.tm-p { margin: 8px 0 4px; font-size: 13px; }
+
+/* crônicas */
+.tm-cron { margin-bottom: 8px; border: 1px solid var(--wow-ouro-2); border-radius: 6px; background: var(--wow-papel-2); }
+.tm-cron > summary { padding: 8px 12px; color: var(--wow-ouro); font: 600 15px var(--serif); cursor: pointer; }
+.tm-cron > div { padding: 0 14px 10px; font-size: 13px; line-height: 1.5; }
+.tm-cron ul { margin: 4px 0; padding-left: 18px; }
+.tm-cron li { margin: 3px 0; }
+.tm-cron li ul { color: var(--wow-texto-2); }
+.tm-tab { margin: 6px 0; border-collapse: collapse; font-size: 12px; }
+.tm-tab th { color: var(--wow-ouro); font-weight: 600; text-align: left; }
+.tm-tab th, .tm-tab td { padding: 3px 8px; border-bottom: 1px solid color-mix(in srgb, var(--wow-ouro-2) 40%, transparent); white-space: nowrap; }
+
+@media (max-width: 820px) { .tm-fases { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) {
+  .tm-banner { padding: 12px; gap: 12px; } .tm-brasao { width: 50px; height: 58px; font-size: 13px; } .tm-banner h2 { font-size: 21px; }
+  .tm-pag { padding: 12px 10px 16px; } .tm-fases { grid-template-columns: 1fr; } .tm-habs, .tm-saque { grid-template-columns: 1fr; }
+  .tm-portais { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
+}
