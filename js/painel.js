@@ -4,6 +4,7 @@
 // Edgely) ÷ minutos projetados. Estimativa simples e NÃO calibrada contra linhas ao vivo.
 import { esc } from "./formato.js";
 import { achadosChips, carregarAchados, lootCaixa, lootFimJogo, lootPintar } from "./achados.js";
+import { alertasRodar, botaoAlerta, faixaVazia, jogosComAlerta, ligarAlertas } from "./alertas.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe, trechosHoje } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
 import { mercadoVivo, linhasDoJogo, semMargemLinha, CASAS_MERCADO, ultimosLances, linhaParaMistura, linhaParada, PARADA_S, justaMista } from "./mercado.js";
@@ -545,6 +546,89 @@ function radarRotacao(dia, espn, gSel, sumSel, sb = PAINEL.sb) {
     : '<p class="muted rr-vazio">ninguém perto de voltar ou de sair agora</p>'}</div>`;
   const faixa = lista.length ? `<div class="rot-agora"><small class="muted">rotação</small> ${lista.slice(0, 10).map(item).join("")}</div>` : "";
   return { rail, faixa };
+}
+
+// ---------- Alertas do usuário (11/12/2026, js/alertas.js): o estado de cada jogador para os alertas ----------
+// quadra/banco, janela típica (rotVivo), feito e as linhas da FD/DK com "limpa" = a mesma régua da justa mista: não
+// suspensa, não parada há > 45 s (ao vivo), não velha (de antes do último lance dele) e lance dele há > 30 s. No replay
+// a linha da gravação (velha = suspensa, como na caixa de aposta).
+// duração típica das idas ao banco que começaram perto deste horário (±3 min) nos jogos anteriores dele (hist =
+// [entra, sai, entra, sai…] por jogo): a volta sem depender de ele AINDA estar no banco nos jogos parecidos
+function tipicoBanco(j, ini) {
+  const v = [];
+  for (const h of j?.rotacao?.hist || []) {
+    if (ini < 1) { if (h[0] > 60) v.push(h[0]); continue; } // ainda não entrou: a 1ª entrada nos jogos em que veio do banco
+    for (let i = 1; i + 1 < h.length; i += 2) if (Math.abs(h[i] - ini) <= 180) { v.push(h[i + 1] - h[i]); break; }
+  }
+  return v.length >= 5 ? quantilQ(v, 0.5) : null;
+}
+function obsAlertas(g, d) {
+  const agoraMs = Date.now(), sim = !!PAINEL.mkSim, emJogo = d.st.type?.state === "in";
+  const ult = !sim && emJogo && PAINEL.mkJ ? ultimosLances(d.plays) : null;
+  const KS = [...ESTATS.map((e) => e[0]), ...Object.keys(COMBOS)];
+  const jog = {};
+  for (const p of Object.values(d.porTime).flat()) {
+    const { j, x, quadra, rv } = p;
+    const feito = {}, justa = {};
+    for (const [k] of ESTATS) { feito[k] = x.est[k]?.feito ?? 0; justa[k] = x.est[k]?.nossa ?? x.est[k]?.justa ?? null; }
+    for (const [kc, ks] of Object.entries(COMBOS)) feito[kc] = feito[ks[0]] + feito[ks[1]];
+    const f = sim ? PAINEL.mkSim[j.aid] ?? PAINEL.mkSim[String(j.aid)] : PAINEL.mkJ?.j?.[j.aid] ?? PAINEL.mkJ?.j?.[String(j.aid)];
+    const uA = ult?.[String(j.aid)], linhas = {};
+    for (const k of KS) {
+      const L = [];
+      if (sim) {
+        const v = f?.[k];
+        if (v && v[5] > 1 && v[6] > 1) L.push({ casa: v[0] ? "DK" : "FD", L: v[1], O: v[5], U: v[6], limpa: !v[3] });
+      } else {
+        const um = (COMBOS[k] ? Math.max(uA?.[COMBOS[k][0]] || 0, uA?.[COMBOS[k][1]] || 0) : uA?.[k]) || null;
+        for (const casa of ["fd", "dk"]) {
+          const v = f?.[casa]?.[k];
+          if (!v || !(v[1] > 1) || !(v[2] > 1)) continue;
+          const idade = v[3] ? (agoraMs - v[3]) / 1000 : null;
+          const limpa = !v[4] && !(emJogo && idade != null && idade > PARADA_S) && !(um && v[3] && v[3] < um) && !(um && agoraMs - um <= 30e3);
+          L.push({ casa: casa.toUpperCase(), L: v[0], O: v[1], U: v[2], limpa });
+        }
+      }
+      if (L.length) linhas[k] = L;
+    }
+    jog[j.aid] = { nome: j.nome, time: j.time, quadra, rv: rv ? { quadra: rv.quadra, dur: rv.dur, med: rv.med, passou: rv.passou, tipico: rv.quadra ? rv.tipico : tipicoBanco(j, d.rel.t - rv.dur) } : null, feito, justa, linhas };
+  }
+  return { gid: String(g.id), jogo: `${g.fora} @ ${g.casa}`, t: d.rel.t, estado: d.st.type?.state, quando: quandoTxt(d.st), jog };
+}
+// ao vivo: o jogo aberto vem pronto do quadro (sel); os outros jogos COM alerta pelo summary do radar, buscado a cada 10 s
+// (sem alerta, nada a mais). Também roda fora da aba Painel (padroes.js chama a cada 10 s com a página visível).
+const ALRV = { feito: {}, rodando: false };
+export async function vigiarAlertasVivo(dia, espn, sel = null) {
+  if (!dia || ALRV.rodando) { if (sel) alertasRodar("vivo", [sel]); return; }
+  ALRV.rodando = true;
+  try {
+    const lista = sel ? [sel] : [];
+    const gids = jogosComAlerta("vivo").filter((id) => id !== sel?.gid && dia.jogos.some((g) => String(g.id) === id));
+    if (gids.length) {
+      await tabelasPainel(false);
+      const agora = Date.now();
+      await Promise.all(gids.map((id) => {
+        const c = RADAR.sums[id];
+        if ((c && agora - c.em <= 10e3) || RADAR.buscando.has(id)) return null;
+        RADAR.buscando.add(id);
+        return espn(`/summary?event=${id}`).then((s) => { RADAR.sums[id] = { s, em: Date.now() }; }).catch(() => null).finally(() => RADAR.buscando.delete(id));
+      }));
+      const mv = await mercadoVivo().catch(() => null);
+      for (const id of gids) {
+        const c = RADAR.sums[id], g = dia.jogos.find((x) => String(x.id) === id);
+        if (!c || !g || (ALRV.feito[id] || 0) >= c.em) continue;
+        ALRV.feito[id] = c.em;
+        const antes = { mkJ: PAINEL.mkJ, gid: PAINEL.gid, mkSim: PAINEL.mkSim, parada: PAINEL.parada };
+        try {
+          PAINEL.mkSim = null;
+          PAINEL.mkJ = linhasDoJogo(mv, g);
+          PAINEL.parada = paradaDe(g.id, c.s?.header?.competitions?.[0]?.status, c.s?.plays);
+          lista.push(obsAlertas(g, dadosJogo(g, c.s)));
+        } catch (e) { console.error("alertas", g.id, e); } finally { Object.assign(PAINEL, antes); }
+      }
+    }
+    if (lista.length) alertasRodar("vivo", lista);
+  } finally { ALRV.rodando = false; }
 }
 
 // P(começa o quarto seguinte) na virada (23/11/2026, nba_pbp/minutagem_viva.py → calibra_justa.json `viradas`): nos jogos
@@ -1721,7 +1805,7 @@ function tabelaTime(sigla, linhas, semBase, rel) {
     const dot = quadra == null ? "" : `<span class="dot${quadra ? " on" : ""}" title="${quadra ? "em quadra" : "no banco"}"></span>`;
     const cm = confMin(j, rel);
     const trc = `${cm?.n === 2 ? "min-incerto" : ""}${rel.fim ? "" : rotClasse(p.rv)}`.trim();
-    return `<tr${trc ? ` class="${trc}"` : ""}><td class="pj"><span class="pj-nome">${dot}<b>${esc(j.nome)}</b>${seloMin(j, rel)}</span><span class="pj-sub"><small style="color:${pfCor}">${b ? `${pf} falta${pf === 1 ? "" : "s"}` : "não entrou"}</small>${chipsJogador(p, rel)}</span>${mupHtml(j)}</td>
+    return `<tr${trc ? ` class="${trc}"` : ""}><td class="pj"><span class="pj-nome">${dot}<b>${esc(j.nome)}</b>${seloMin(j, rel)}${PAINEL.alrModo && !rel.fim ? botaoAlerta(PAINEL.alrModo, PAINEL.gid, j) : ""}</span><span class="pj-sub"><small style="color:${pfCor}">${b ? `${pf} falta${pf === 1 ? "" : "s"}` : "não entrou"}</small>${chipsJogador(p, rel)}</span>${mupHtml(j)}</td>
       <td class="pmin"><b style="color:${minCor}">${b ? b.min : 0}</b><small>de ~${num(x.minAgora, 0)} · fim ~${num((b?.min || 0) + x.minResto, 0)}${cm && !rel.fim ? ` ± ${num(cm.sdResto, 0)}` : ""}</small>${notaMin}</td>
       ${[1, 2, 3, 4].map((q) => celQuarto(mq?.[q - 1], x.espQ[q - 1], q, rel)).join("")}${pr ? `<td class="pq0"><b>${num((mq || []).slice(4).reduce((a, c) => a + c, 0))}</b></td>` : ""}
       ${ESTATS.map(([k]) => celula(x.est[k], ins?.[k], j.aid, k, sit, rc)).join("")}</tr>`;
@@ -1986,7 +2070,9 @@ export function dadosJogo(g, s) {
 }
 
 function jogoHtml(g, s) {
-  const { st, rel, box, placar, porTime, chance, lista, contHoje, semBase, margemDe } = dadosJogo(g, s);
+  const d = dadosJogo(g, s);
+  const { st, rel, box, placar, porTime, chance, lista, contHoje, semBase, margemDe } = d;
+  if (PAINEL.alrModo) { try { PAINEL.alrObs = obsAlertas(g, d); } catch (e) { console.error("alertas", e); } }
   // contexto para o registro das entradas (o que o Painel mostrava na hora)
   let sinais = [];
   try { sinais = sinaisJogo(g, s, { cm: PAINEL.cm, ins: PAINEL.ins, jog: PAINEL.jog, pol: PAINEL.pol, tim: PAINEL.tim }); } catch { /* sem sinais */ }
@@ -2417,14 +2503,16 @@ export async function tabelasPainel(esperarCj = true) {
 
 // Simulador (18/11/2026, pedido do usuário): o MESMO quadro do Painel com um summary congelado num momento do jogo
 // (js/simulador.js monta o summary). Devolve o HTML, a lateral da rotação e o contexto (feito/justa/pré por jogador).
-export function painelCongelado(g, s) {
-  const antes = { parada: PAINEL.parada, rail: PAINEL.rail, ctx: PAINEL.ctx, gid: PAINEL.gid, mkJ: PAINEL.mkJ };
+export function painelCongelado(g, s, alr = null) {
+  const antes = { parada: PAINEL.parada, rail: PAINEL.rail, ctx: PAINEL.ctx, gid: PAINEL.gid, mkJ: PAINEL.mkJ, alrModo: PAINEL.alrModo, alrObs: PAINEL.alrObs };
+  PAINEL.alrModo = alr; // "sim" no replay (11/12: alertas); o quadro sorteado não tem
+  PAINEL.alrObs = null;
   PAINEL.parada = "quadro congelado";
   PAINEL.mkJ = null; // o simulador não mostra o mercado de agora
   PAINEL.rail = "";
   try {
     const html = jogoHtml(g, s) + defesaHtml(g);
-    return { html, rail: PAINEL.rail, ctx: PAINEL.ctx };
+    return { html, rail: PAINEL.rail, ctx: PAINEL.ctx, alr: PAINEL.alrObs };
   } finally { Object.assign(PAINEL, antes); }
 }
 export { ligarDetalhes, paradaDe, quandoTxt as quandoPainel, radarRotacao };
@@ -2474,12 +2562,16 @@ export async function mostrarPainel(el, dia, espn, forcar = false) {
     let rr = { rail: "", faixa: "" };
     try { rr = radarRotacao(dia, espn, g, sumG); } catch (e) { console.error("radar da rotação", e); } // nunca derruba o Painel
     lootTodos(dia, espn, g); // Loot: os outros jogos ao vivo (o aberto entra pelo quadro logo abaixo)
-    const corpo = jogoHtml(g, sumG).replace("<!--RADAR-->", rr.faixa);
+    PAINEL.alrModo = "vivo"; // 11/12: sino dos alertas ao lado do nome e o estado de cada jogador para eles
+    let corpo, alrSel = null;
+    try { corpo = jogoHtml(g, sumG).replace("<!--RADAR-->", rr.faixa); alrSel = PAINEL.alrObs; } finally { PAINEL.alrModo = null; PAINEL.alrObs = null; }
     const rolagem = vivo.querySelector(".pn-esq")?.scrollTop || 0; // a coluna é refeita a cada 10 s: mantém onde estava
-    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${rr.rail}${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${lootCaixa("vivo", "loot-rail", g.id)}${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${lootCaixa("vivo", "loot-topo", g.id)}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${corpo}${defesaHtml(g)}${LEGENDA()}`;
+    vivo.innerHTML = `<aside class="pn-rail pn-esq"><div class="rail-tit">Jogos do dia</div>${seletor(dia)}<small class="muted">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${rr.rail}${ALERTAS_ON ? `<div class="al-wrap">${alFeedHtml()}</div>` : ""}${botaoMup()}${botaoMk()}</aside><aside class="pn-rail pn-dir">${lootCaixa("vivo", "loot-rail", g.id)}${PAINEL.rail || ""}</aside><div class="painel-topo">${seletor(dia)}<small class="muted pn-hora">atualizado às ${hora} · análise das ${horaAnalise(dia)}</small>${botaoMup()}${botaoMk()}${lootCaixa("vivo", "loot-topo", g.id)}${ALERTAS_ON ? `<details class="al-topo" data-k="alertas"${aberto("alertas")}><summary>Alertas FD de todos os jogos</summary><div class="al-wrap">${alFeedHtml()}</div></details>` : ""}</div>${faixaVazia("vivo")}${corpo}${defesaHtml(g)}${LEGENDA()}`;
     const esq = vivo.querySelector(".pn-esq");
     if (esq) esq.scrollTop = rolagem;
     ligarDetalhes(vivo);
+    ligarAlertas();
+    vigiarAlertasVivo(dia, espn, alrSel).catch((e) => console.error("alertas", e)); // nunca derruba o Painel
     const bar = document.querySelector(".bar"); // a barra de jogos gruda logo abaixo do cabeçalho fixo do site
     if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
     for (const b of vivo.querySelectorAll("[data-mup]")) b.onclick = () => {

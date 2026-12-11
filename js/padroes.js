@@ -2,8 +2,9 @@
 // 28/11/2026 (usuário): a aba "Jogadores" saiu (não era funcional para ele); a página abre no Painel (no celular,
 // na aba Celular). O código dela volta pelo git (commit anterior a este).
 import { $, esc } from "./formato.js";
-import { mostrarPainel, recarregarTabelas } from "./painel.js";
-import { mostrarCasaVivo, limparDadosCasa } from "./casavivo.js";
+import { mostrarPainel, recarregarTabelas, vigiarAlertasVivo } from "./painel.js";
+import { mostrarCasaVivo, limparDadosCasa, linhasCasaAuto } from "./casavivo.js";
+import { definirCasas, ligarAlertas, temAlertaLinha } from "./alertas.js";
 import { iniciarCasaAuto } from "./casaauto.js";
 import { mostrarSimulador } from "./simulador.js";
 import { mostrarCelular } from "./celular.js";
@@ -106,10 +107,14 @@ function trocarAba(nova) {
   setInterval(() => { if (aba === "cel") mostrarCelular($("#cel"), DIA, espn); }, 10e3);
   setInterval(() => { if (aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn); }, 10e3);
   setInterval(conferirVersao, 120e3);
+  // 11/12/2026: alertas do usuário (js/alertas.js) valem em qualquer aba; na do Painel ele mesmo vigia a cada atualização
+  ligarAlertas();
+  definirCasas(() => linhasCasaAuto(DIA)); // alerta de linha também na Stake/Shuffle/Overtime (leitura automática)
+  setInterval(() => { if (aba !== "painel" && DIA && !document.hidden) vigiarAlertasVivo(DIA, espn).catch(() => null); }, 10e3);
   // aba Casa × Painel: captura chegando pelo endereço (#campeon=…, coletor "Abrir a comparação") ou gravada pela página
   // de props em outra janela (evento storage) → mostra na hora
   ouvirCampeon(() => trocarAba("casa"));
-  iniciarCasaAuto(() => { if (aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn, true); }, () => aba === "casa" && !document.hidden);
+  iniciarCasaAuto(() => { if (aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn, true); }, () => (aba === "casa" || temAlertaLinha("vivo")) && !document.hidden); // com alerta de linha armado a leitura segue em qualquer aba
   addEventListener("storage", (e) => { if (e.key === "casas-coleta" && aba === "casa") mostrarCasaVivo($("#casa"), DIA, espn); });
   // 28/11/2026: no celular abre direto na aba Celular (o Painel de tabela larga não cabe); se ele trocar de aba, a escolha
   // fica guardada para a próxima vez

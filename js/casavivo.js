@@ -81,7 +81,14 @@ function linhasDaColeta(coletas, dia) {
     const r = gr.reduce((a, b) => (eq(b) < eq(a) ? b : a));
     return { ...r, escada: gr.length };
   });
-  return { linhas, sem: [...new Set(sem)] };
+  return { linhas, sem: [...new Set(sem)], todas: out };
+}
+// alertas de linha (11/12/2026, js/alertas.js): TODAS as linhas da leitura automática (a escada inteira, não só a principal),
+// fresca = a janela da casa respondeu há ≤ SEM_SINAL_MS; at = o "Atual" que a casa mostra (só Stake)
+export function linhasCasaAuto(dia) {
+  if (!dia?.jogos) return [];
+  const agora = Date.now();
+  return linhasDaColeta({}, dia).todas.filter((r) => r.x && (r.O || r.U)).map((r) => ({ casa: CASAS[r.casa] || r.casa, gid: r.g.id, aid: r.j.aid, k: r.k, L: r.L, O: r.O, U: r.U, fresca: agora - r.x.vivo <= SEM_SINAL_MS, at: r.x.at ?? null }));
 }
 
 // leitura automática: por que a linha não vale agora (texto curto, explicação) ou null. "Atual" é o feito que a PRÓPRIA casa

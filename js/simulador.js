@@ -15,6 +15,7 @@ import { esc } from "./formato.js";
 import { ESTATS, lerBox, tabelasPainel, painelCongelado, ligarDetalhes, chanceJusta, calJog, calJogHtml, mercadoSim } from "./painel.js";
 import { contarAte, segundosPorPeriodo, tempoDe } from "./jogada.js";
 import { lootCaixa, lootPintar } from "./achados.js";
+import { alertasRodar, alertasSimJogo, faixaVazia, ligarAlertas, pausarNoAlerta } from "./alertas.js";
 
 export const MOMENTOS = [
   { k: "q1m", nome: "Q1 · 6:00", t: 360, p: 1 },
@@ -338,6 +339,7 @@ async function abrirReplay(j, salvo = null) {
   };
   S.bol = null;
   S.salvo = false;
+  alertasSimJogo(j.id, !salvo); // 11/12: alertas do usuário neste jogo (replay novo = armados de novo)
   if (!salvo) {
     const D = ler();
     D.replays.push({ quando: new Date().toISOString(), data: j.data, jogo_id: j.id, jogo: `${g.fora} @ ${g.casa}`, rid, n: 0 });
@@ -355,7 +357,7 @@ async function abrirReplay(j, salvo = null) {
       <div class="rp-linha"><button type="button" id="rp-play" class="prim"></button><label class="rp-op"><input type="checkbox" id="rp-pausa"> parar no fim de cada quarto (e nos pulos)</label></div>
       <small class="muted">velocidade</small><div class="rp-chips rp-v">${vel}</div>
       <small class="muted">pular (minutos de jogo)</small><div class="rp-chips rp-p">${pul}</div></div>
-    ${lootCaixa("sim", "loot-sim")}<div id="sim-bol" class="panel sim-bol"></div><aside class="pn-rail pn-dir" id="sim-rail"></aside></div></div>`;
+    ${faixaVazia("sim")}${lootCaixa("sim", "loot-sim")}<div id="sim-bol" class="panel sim-bol"></div><aside class="pn-rail pn-dir" id="sim-rail"></aside></div></div>`;
   desenharReplay(true);
   guardarRp();
   S.timer = setInterval(tick, 250);
@@ -368,7 +370,7 @@ function quadroReplay() {
   S.mercQ = mercadoEm(m.t);
   mercadoSim(S.mercQ);
   let r;
-  try { r = painelCongelado(rp.g, sc); } finally { mercadoSim(null); }
+  try { r = painelCongelado(rp.g, sc, "sim"); } finally { mercadoSim(null); }
   const comp = sc.header.competitions[0];
   S.q = { data: rp.data, id: rp.id, g: rp.g, m, r, ctx: r.ctx, final: rp.final, placarFinal: rp.placarFinal, ot: rp.ot, replay: true, placar: Object.fromEntries(comp.competitors.map((c) => [c.team.abbreviation, c.score])) };
 }
@@ -381,6 +383,8 @@ function desenharReplay(forcar = false) {
   const rail = S.el.querySelector("#sim-rail");
   if (rail) rail.innerHTML = S.q.r.rail || "";
   lootPintar(); // Loot do Simulador: os chips acesos neste momento do replay
+  // 11/12: alertas do usuário (rotação e linha) neste momento do replay; disparou = pausa (opção na faixa)
+  if (S.q.r.alr) alertasRodar("sim", [S.q.r.alr], { aoDisparar: () => { if (pausarNoAlerta() && rp.rodando) { rp.rodando = false; atualizarCtl(); guardarRp(); } } });
   marcarCelula();
   rp.desenhado = performance.now();
   rp.tDesenho = Math.floor(rp.t);
@@ -964,6 +968,7 @@ export async function mostrarSimulador(el, espn) {
   estilo();
   const bar = document.querySelector(".bar"); // a coluna da aposta gruda logo abaixo do cabeçalho fixo
   if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
+  ligarAlertas();
   if (S.el === el) return; // já montado: o quadro fica como está (o replay volta pausado)
   S.el = el;
   S.espn = espn;
