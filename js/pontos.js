@@ -115,7 +115,7 @@ export function curva(D, tipo, L, outras, centroMotor, centroCasa) {
   const r = (D.sinais || []).find((x) => x.curva && x.mercado === tipo), d = L - outras;
   if (!r || !isFinite(d) || Math.abs(d) < r.curva.dif) return null;
   const lado = d > 0 ? "Under" : "Over", m = (d > 0 ? -1 : 1) * (centroMotor - centroCasa);
-  return { lado, dif: Math.abs(d), estado: m >= r.curva.motor && r.roi > 0 ? "favor" : m < 0 ? "contra" : "neutro", r };
+  return { lado, dif: Math.abs(d), forte: r.curva.forte && m >= r.curva.forte, estado: m >= r.curva.motor && r.roi > 0 ? "favor" : m < 0 ? "contra" : "neutro", r };
 }
 
 const meia = (x) => Math.round(x - 0.5) + 0.5;
@@ -162,7 +162,7 @@ function resultado(g, e, dist, mk, feito, s) {
   const lado = evO >= evU ? "o" : "u", ev = Math.max(evO, evU), p = lado === "o" ? pO : pU;
   const sg = sinal(ST.D, mk, e, lado === "o" ? "Over" : "Under", ev), forte = ev >= 0.03 ? `pt-${lado}` : "pt-n";
   const cv = s.x == null || s.x === "" ? null : curva(ST.D, tipoDe(mk, e), Number(s.L), Number(s.x), cm, cc);
-  const cvTxt = !cv || e.resta > (cv.r.curva.resta_max ?? 1e9) ? "" : cv.estado === "favor" ? `<br><span class="pt-sinal pt-s${cv.lado === "Over" ? "o" : "u"}" title="${esc(cv.r.porque)}">casa fora da curva e motor a favor do ${cv.lado} · ROI +${Math.round(100 * cv.r.roi)}%</span>`
+  const cvTxt = !cv || e.resta > (cv.r.curva.resta_max ?? 1e9) ? "" : cv.estado === "favor" ? `<br><span class="pt-sinal pt-s${cv.lado === "Over" ? "o" : "u"}" title="${esc(cv.r.porque)}">casa fora da curva e motor ${cv.forte ? "2+ pontos " : ""}a favor do ${cv.lado} · ROI +${Math.round(100 * (cv.forte ? cv.r.roi_forte : cv.r.roi))}%</span>`
     : cv.estado === "contra" ? `<br><span class="muted" title="${esc(cv.r.porque)}">linha boa de ${cv.lado} só na aparência: motor contra (${Math.round(100 * cv.r.contra)}%)</span>` : "";
   return `<span class="${forte}"><b>${lado === "o" ? "Over" : "Under"}</b> ${pc0(p / (1 - empate))} · justa ${v1((1 - empate) / p, 2)} · EV ${ev >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * ev))}%</span>`
     + (sg ? `<br><span class="pt-sinal pt-s${lado}" title="${esc(sg.porque)}">sinal · ROI ${sg.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * sg.roi))}% em ${sg.jogos} jogos · ${sg.validado ? "validado" : "a validar"}</span>` : "")
@@ -191,10 +191,7 @@ export function quadro(g, e) {
   const D = projetar(g, e);
   g._D = D; g._e = e;
   const cab = e.antes ? "ainda não começou" : e.fim ? "encerrado" : `${esc(g.fora)} ${e.E.pf} × ${e.E.pc} ${esc(g.casa)} · ${e.per > 4 ? "prorrogação" : `Q${e.per}`} ${esc(e.rel)}`;
-  // com reservas em quadra (até 6 titulares somando os dois times) a regra ao vivo rende mais e o "contra" perde mais (q2_porque.py)
-  const nt = e.antes || e.fim || e.intervalo || e.per > 3 || e.E.tit_c == null || e.E.tit_f == null ? null : e.E.tit_c + e.E.tit_f;
-  const tit = nt == null ? "" : ` <span class="muted" title="Até 6 titulares em quadra: a favor do motor +11%, contra −20%. Com 7 ou mais: +2% e −6%.">· ${nt} de 10 titulares em quadra${nt <= 6 ? ", melhor hora" : ""}</span>`;
-  return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}${tit}</span></div>
+  return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}</span></div>
     <div class="tbl-wrap"><table class="pt-tab"><thead><tr><th>Mercado</th><th>Feitos</th><th>Justa</th><th>Faixa 80%</th><th>Linha</th><th>Odd Over</th><th>Odd Under</th><th title="média das linhas das outras casas no mesmo instante (opcional)">Outras casas</th><th>Melhor lado</th></tr></thead>
     <tbody>${e.fim ? "" : mercados(e).map((m) => linhaHtml(g, e, D, m)).join("")}</tbody></table></div>${preHtml(g, e)}`;
 }
