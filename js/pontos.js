@@ -1,0 +1,237 @@
+// Pontos da partida (pontos.html, protótipo de 12/12/2026): total, tempos e quartos com a projeção do motor (pontos-motor.js).
+// Lê data/pontos/dia.enc (pré de cada jogo; CIFRADO: sai das linhas do PropLine), gerado no PC por motor_pontos/site_pontos.py, e o
+// jogo ao vivo pela ESPN (relay) + lances do PropLine. Linha e odd são digitadas (Stake/Shuffle) e ficam só neste navegador.
+// Verde = Over, vermelho = Under. Aviso de sinal só para o que passou nos testes (D.sinais).
+import { $, esc, hora } from "./formato.js";
+import { consertarResumo, emQuadra } from "./jogada.js";
+import { fundirPropLine } from "./plvivo.js";
+import { Motor, Phi, iniPer, durPer, perDe } from "./pontos-motor.js";
+
+const ESPN_NBA = "/apis/site/v2/sports/basketball/nba";
+const ST = { D: null, motor: null, anc: {}, sb: null, sum: {}, sel: null, relay: null, demo: null };
+const v1 = (x, c = 1) => (x == null || !isFinite(x) ? "–" : Number(x).toFixed(c).replace(".", ","));
+const pc0 = (x) => `${Math.round(100 * x)}%`;
+const CH = "traderpoly.pontos.linhas";
+const linhas = () => { try { return JSON.parse(localStorage.getItem(CH) || "{}"); } catch { return {}; } };
+
+async function espn(caminho) {
+  if (ST.relay == null) {
+    let relay = "";
+    try { relay = (await (await fetch("data/config.json", { cache: "no-cache" })).json()).relay || ""; } catch { /* sem relay */ }
+    try { relay = JSON.parse(localStorage.getItem("traderpoly.cfg") || "{}").relay || relay; } catch { /* padrão */ }
+    ST.relay = relay.replace(/\/$/, "");
+  }
+  const r = await fetch(`${ST.relay}/espn${ESPN_NBA}${caminho}`, { cache: "no-store" });
+  if (!r.ok) throw new Error(`ESPN ${r.status}`);
+  return r.json();
+}
+
+// ---------- estado do jogo pelos lances (mesma contagem de motor_pontos/eventos.py e base.py)
+function tipoLance(x) {
+  const tt = x.type?.text || "";
+  if (/free ?throw/i.test(tt)) return "ll";
+  if (x.shootingPlay) return "fg";
+  if (tt === "Offensive Rebound") return "oreb";
+  if (/Turnover/.test(tt) || tt === "Traveling") return "perda";
+  if (/Foul/.test(tt)) return /Offensive|Technical|Double/.test(tt) ? "falta_of" : "falta";
+  return "outro";
+}
+const segundos = (r) => { const s = String(r || "0"); if (!s.includes(":")) return Number(s) || 0; const [m, x] = s.split(":"); return 60 * Number(m) + Number(x); };
+
+export function estadoDe(s) {
+  const cp = s.header?.competitions?.[0], cs = cp?.competitors || [], C = cs.find((c) => c.homeAway === "home"), F = cs.find((c) => c.homeAway === "away");
+  const st = cp?.status || s.header?.status || {}, plays = s.plays || [];
+  const perSt = Number(st.period) || plays.at(-1)?.period?.number || 1, clk = st.displayClock ?? plays.at(-1)?.clock?.displayValue ?? "12:00";
+  const fim = st.type?.state === "post", antes = st.type?.state === "pre" || (!plays.length && !fim);
+  let t = antes ? 0 : iniPer("nba", perSt) + durPer("nba", perSt) - segundos(clk);
+  const idC = String(C?.team?.id ?? C?.id), idF = String(F?.team?.id ?? F?.id);
+  const z = () => ({ fga: 0, oreb: 0, perda: 0, fta: 0 }), a = { c: z(), f: z() }, fal = {}, f2 = {}, ini = {}, placar = [];
+  const poss = (l) => a[l].fga - a[l].oreb + a[l].perda + 0.44 * a[l].fta;
+  let pc = 0, pf = 0, per = 1, ultCesta = null;
+  ini[1] = { pc: 0, pf: 0, c: 0, f: 0 };
+  for (const x of plays) {
+    const p = x.period?.number || 1, tx = iniPer("nba", p) + durPer("nba", p) - segundos(x.clock?.displayValue);
+    if (p > per) { for (let q = per + 1; q <= p; q++) ini[q] = { pc, pf, c: poss("c"), f: poss("f") }; per = p; }
+    const tid = String(x.team?.id || ""), l = tid === idC ? "c" : tid === idF ? "f" : null, k = tipoLance(x);
+    if (l) {
+      if (k === "fg") a[l].fga++; else if (k === "ll") a[l].fta++; else if (k === "oreb") a[l].oreb++; else if (k === "perda") a[l].perda++;
+      else if (k === "falta") { const c = `${l}${p}`; fal[c] = (fal[c] || 0) + 1; if (iniPer("nba", p) + durPer("nba", p) - tx <= 120) f2[c] = (f2[c] || 0) + 1; }
+    }
+    const nc = x.homeScore ?? pc, nf = x.awayScore ?? pf;
+    if (nc !== pc || nf !== pf) { pc = nc; pf = nf; ultCesta = x.wallclock ? Date.parse(x.wallclock) : ultCesta; placar.push([tx, pc, pf]); }
+    if (!antes) t = Math.max(t, tx);
+  }
+  const p0 = Math.max(perDe("nba", t + 1e-6), antes ? 1 : Math.min(perSt, 9));
+  for (let q = per + 1; q <= p0; q++) ini[q] = { pc, pf, c: poss("c"), f: poss("f") };
+  const resta = iniPer("nba", p0) + durPer("nba", p0) - t;
+  const bonus = (l) => ((fal[l + p0] || 0) >= (p0 > 4 ? 3 : 4) || (resta <= 120 && (f2[l + p0] || 0) >= 1) ? 1 : 0);
+  const tit = {};
+  if (!antes) for (const tm of s.boxscore?.players || []) {
+    const l = String(tm.team?.id) === idC ? "c" : "f", T = (tm.statistics?.[0]?.athletes || []).filter((y) => y.starter);
+    if (T.length === 5) tit[l] = T.filter((y) => emQuadra(plays, String(y.athlete.id), true).quadra).length;
+  }
+  const pts = {}; // pontos já feitos em cada período
+  for (let q = 1; q <= p0; q++) { const b = ini[q], n = ini[q + 1]; pts[q] = (n ? n.pc + n.pf : pc + pf) - b.pc - b.pf; }
+  return { antes, fim, per: p0, resta, rel: clk, pts, ultCesta, intervalo: !antes && resta < 1,
+    E: { t: Math.min(t, 2880 + 1500), pc, pf, poss_c: poss("c"), poss_f: poss("f"), bonus_c: bonus("c"), bonus_f: bonus("f"),
+      tit_c: tit.c ?? null, tit_f: tit.f ?? null, fbloco_c: fal["c" + p0] || 0, fbloco_f: fal["f" + p0] || 0, i0_poss_c: ini[p0].c, i0_poss_f: ini[p0].f } };
+}
+
+// mercados do momento: [chave, nome, pontos já feitos no mercado]
+export function mercados(e) {
+  const soma = (a, b) => { let s = 0; for (let q = a; q <= b; q++) s += e.pts[q] || 0; return s; }, tot = e.E.pc + e.E.pf, L = [];
+  const p = e.intervalo && e.per < 4 ? e.per + 1 : e.per;
+  for (let q = p; q <= Math.min(4, e.antes ? 4 : p + 1); q++) L.push([`q${q}`, `${q}º quarto`, e.pts[q] || 0, !e.antes && q === e.per && !e.intervalo ? "em andamento" : q === p + 1 || e.antes ? "" : "a seguir"]);
+  if (p <= 2) L.push(["h1", "1º tempo", soma(1, 2), ""]);
+  else L.push(["h2", "2º tempo", tot - soma(1, 2), "com prorrogação"]);
+  L.push(["jogo", "Jogo", tot, "com prorrogação"]);
+  return L;
+}
+
+export function projetar(g, e) {
+  ST.anc[g.id] ??= ST.motor.ancorar(g.pre);
+  return ST.motor.projetar(e.E, g.pre, ST.anc[g.id]);
+}
+
+// o sinal validado que vale para este mercado agora (ou null)
+export function sinal(D, mk, e, lado, ev, minCesta = 30) {
+  if (e.antes || e.fim) return null;
+  const tipo = tipoDe(mk, e);
+  const quieto = e.ultCesta == null || Date.now() - e.ultCesta >= minCesta * 1e3;
+  return (D.sinais || []).find((x) => x.mercado === tipo && x.lado === lado && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3) && e.resta >= (x.resta_min ?? 0) && e.resta <= (x.resta_max ?? 1e9)
+    && (!x.periodos || x.periodos.includes(e.per)) && quieto) || null;
+}
+
+const meia = (x) => Math.round(x - 0.5) + 0.5;
+
+function linhaHtml(g, e, D, [mk, nome, feito, nota]) {
+  const dist = D[mk];
+  if (!dist) return "";
+  const s = linhas()[`${g.id}|${mk}`] || {}, L = s.L ?? "", med = feito + dist.quantil(0.5);
+  const a = feito + dist.quantil(0.1), b = feito + dist.quantil(0.9);
+  return `<tr data-mk="${mk}"><td><b>${nome}</b>${nota ? `<br><span class="muted">${nota}</span>` : ""}</td>
+    <td class="num">${e.antes ? "" : feito}</td>
+    <td class="num pt-justa">${v1(med)}</td><td class="num pt-faixa">${Math.round(a)}–${Math.round(b)}</td>
+    <td><input class="pt-in" inputmode="decimal" data-k="L" value="${esc(String(L).replace(".", ","))}" placeholder="${v1(meia(med))}" aria-label="linha ${nome}"></td>
+    <td><input class="pt-in pt-odd" inputmode="decimal" data-k="o" value="${esc(String(s.o ?? "").replace(".", ","))}" placeholder="1,87" aria-label="odd Over ${nome}"></td>
+    <td><input class="pt-in pt-odd" inputmode="decimal" data-k="u" value="${esc(String(s.u ?? "").replace(".", ","))}" placeholder="1,87" aria-label="odd Under ${nome}"></td>
+    <td class="pt-res">${resultado(g, e, dist, mk, feito, s)}</td></tr>`;
+}
+
+// quanto pesa o motor contra a linha digitada, por mercado (medido fora da amostra em mistura.py; vem no dia.enc)
+function tipoDe(mk, e) {
+  if (e.antes) return "pre";
+  const p = e.intervalo && e.per < 4 ? e.per + 1 : e.per;
+  if (mk === `q${e.per}` && !e.intervalo) return "andamento";
+  if (mk === "jogo") return "jogo";
+  if (mk[0] === "q") return "proximo";
+  return mk === "h2" && p <= 2 ? "tempo2" : "tempo";
+}
+const invPhi = (p) => { let a = -6, b = 6; for (let i = 0; i < 50; i++) { const c = (a + b) / 2; if (Phi(c) < p) a = c; else b = c; } return (a + b) / 2; };
+
+export function avaliar(D, dist, tipo, feito, s) {
+  const L = Number(s.L), f = L - feito, oO = Number(s.o) || 1.87, oU = Number(s.u) || 1.87;
+  // centro da casa pela linha e pelas odds sem margem; o centro usado mistura motor e casa
+  const pc = 1 / oO / (1 / oO + 1 / oU), c = L + dist.dp() * invPhi(pc), w = D.pesos?.[tipo] ?? 0.75, desl = (1 - w) * (c - (feito + dist.media()));
+  const inteira = Number.isInteger(L), P = (x) => dist.pOver(x - desl);
+  const empate = inteira ? Math.max(0, P(f - 0.5) - P(f + 0.5)) : 0, pO = P(inteira ? f + 0.5 : f), pU = 1 - pO - empate;
+  return { pO, pU, empate, evO: pO * oO + empate - 1, evU: pU * oU + empate - 1 };
+}
+
+function resultado(g, e, dist, mk, feito, s) {
+  if (s.L == null || s.L === "") return `<span class="muted">digite a linha</span>`;
+  const { pO, pU, empate, evO, evU } = avaliar(ST.D, dist, tipoDe(mk, e), feito, s);
+  const lado = evO >= evU ? "o" : "u", ev = Math.max(evO, evU), p = lado === "o" ? pO : pU;
+  const sg = sinal(ST.D, mk, e, lado === "o" ? "Over" : "Under", ev), forte = ev >= 0.03 ? `pt-${lado}` : "pt-n";
+  return `<span class="${forte}"><b>${lado === "o" ? "Over" : "Under"}</b> ${pc0(p / (1 - empate))} · justa ${v1((1 - empate) / p, 2)} · EV ${ev >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * ev))}%</span>`
+    + (sg ? `<br><span class="pt-sinal pt-s${lado}" title="${esc(sg.porque)}">sinal · ROI ${sg.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * sg.roi))}% em ${sg.jogos} jogos · ${sg.validado ? "validado" : "a validar"}</span>` : "")
+    + (ev > 0.3 ? `<br><span class="muted">EV alto demais: confira a linha e o placar</span>` : "");
+}
+
+const siglaJogo = (g) => `${g.fora} @ ${g.casa}`;
+
+function barra() {
+  $("#pt-jogos").innerHTML = ST.D.jogos.map((g) => {
+    const x = ST.sb?.events?.find((y) => String(y.id) === String(g.id) || (y.competitions?.[0]?.competitors || []).filter((c) => [g.casa, g.fora].includes(c.team?.abbreviation)).length === 2);
+    if (x) g.id = String(x.id);
+    const st = x?.status, vivo = st?.type?.state === "in", pl = x?.competitions?.[0]?.competitors || [], pt = (h) => pl.find((c) => c.homeAway === h)?.score ?? "";
+    return `<button type="button" data-g="${esc(g.id)}" class="pt-jogo${ST.sel === g.id ? " on" : ""}${vivo ? " vivo" : ""}"><b>${esc(siglaJogo(g))}</b>
+      <span>${vivo ? `${pt("away")}–${pt("home")} · Q${st.period} ${esc(st.displayClock)}` : st?.type?.state === "post" ? `final ${pt("away")}–${pt("home")}` : hora(g.inicio)}</span></button>`;
+  }).join("");
+}
+
+function preHtml(g) {
+  const c = g.centros;
+  return `<p class="muted">Pré-jogo pelo motor: jogo ${v1(c.jogo)} · 1º ${v1(c.q1)} · 2º ${v1(c.q2)} · 3º ${v1(c.q3)} · 4º ${v1(c.q4)} · 1º tempo ${v1(c.h1)}. Linha usada: ${v1(g.pre_tot)}, ${esc(g.casa)} ${g.pre_hcp > 0 ? "+" : ""}${v1(g.pre_hcp)}.</p>`;
+}
+
+export function quadro(g, e) {
+  const D = projetar(g, e);
+  g._D = D; g._e = e;
+  const cab = e.antes ? "ainda não começou" : e.fim ? "encerrado" : `${esc(g.fora)} ${e.E.pf} × ${e.E.pc} ${esc(g.casa)} · ${e.per > 4 ? "prorrogação" : `Q${e.per}`} ${esc(e.rel)}`;
+  return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}</span></div>
+    <div class="tbl-wrap"><table class="pt-tab"><thead><tr><th>Mercado</th><th>Feitos</th><th>Justa</th><th>Faixa 80%</th><th>Linha</th><th>Odd Over</th><th>Odd Under</th><th>Melhor lado</th></tr></thead>
+    <tbody>${e.fim ? "" : mercados(e).map((m) => linhaHtml(g, e, D, m)).join("")}</tbody></table></div>${preHtml(g)}`;
+}
+
+function desenhar() {
+  const g = ST.D.jogos.find((x) => x.id === ST.sel);
+  if (!g) return;
+  const foco = document.activeElement?.closest?.("#pt-quadro") ? [document.activeElement.closest("tr").dataset.mk, document.activeElement.dataset.k] : null;
+  if (foco) return; // não apaga o que está sendo digitado
+  const s = ST.sum[g.id];
+  const e = s ? estadoDe(s) : { antes: true, fim: false, per: 1, resta: 720, pts: {}, E: { t: 0, pc: 0, pf: 0, poss_c: 0, poss_f: 0, bonus_c: 0, bonus_f: 0, tit_c: null, tit_f: null } };
+  $("#pt-quadro").innerHTML = quadro(g, e);
+}
+
+function sinaisHtml(S) {
+  if (!S?.length) return `<p class="muted">Nenhum sinal passou nos testes ainda.</p>`;
+  return `<table class="estreita pt-regras"><thead><tr><th>Sinal</th><th>Quando</th><th>ROI</th><th>Jogos</th><th>Situação</th></tr></thead><tbody>${S.map((x) =>
+    `<tr><td><b class="pt-${x.lado === "Over" ? "o" : "u"}">${x.lado}</b> ${esc(x.nome)}</td><td>${esc(x.quando)}</td><td class="num">${x.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * x.roi))}%</td>
+    <td class="num">${x.jogos}</td><td>${x.validado ? "validado" : "a validar"}</td></tr>`).join("")}</tbody></table>`;
+}
+
+async function atualizar() {
+  if (document.hidden) return;
+  try { ST.sb = await espn(`/scoreboard?dates=${ST.D.data.replaceAll("-", "")}`); } catch { /* fica com o anterior */ }
+  barra();
+  const x = ST.sb?.events?.find((y) => String(y.id) === ST.sel);
+  if (x && x.status?.type?.state !== "pre") {
+    try { ST.sum[ST.sel] = await fundirPropLine(consertarResumo(await espn(`/summary?event=${ST.sel}`)), ST.relay); } catch { /* fica com o anterior */ }
+  }
+  desenhar();
+}
+
+export function preparar(D) {
+  ST.D = D; ST.motor = new Motor(D.param);
+  D.jogos.forEach((g) => { g.id = String(g.id); });
+  return ST;
+}
+
+async function iniciar() {
+  try { preparar(await globalThis.TP_ACESSO.decifrar("data/pontos/dia.enc")); } catch (e) {
+    $("#pt-quadro").innerHTML = `<p class="muted">Projeções do dia indisponíveis (${esc(e.message)}).</p>`;
+    return;
+  }
+  ST.sel = ST.D.jogos[0]?.id;
+  $("#pt-sinais").innerHTML = sinaisHtml(ST.D.sinais);
+  $("#pt-jogos").onclick = (ev) => {
+    const b = ev.target.closest("[data-g]");
+    if (b) { ST.sel = b.dataset.g; barra(); desenhar(); atualizar(); }
+  };
+  $("#pt-quadro").addEventListener("input", (ev) => {
+    const el = ev.target, tr = el.closest("tr"), g = ST.D.jogos.find((x) => x.id === ST.sel);
+    if (!tr || !g) return;
+    const M = linhas(), k = `${g.id}|${tr.dataset.mk}`, v = el.value.trim().replace(",", ".");
+    M[k] = { ...(M[k] || {}), [el.dataset.k]: v === "" || !isFinite(Number(v)) ? null : Number(v) };
+    try { localStorage.setItem(CH, JSON.stringify(M)); } catch { /* sem armazenamento: vale só na tela */ }
+    const m = mercados(g._e).find((x) => x[0] === tr.dataset.mk);
+    tr.querySelector(".pt-res").innerHTML = resultado(g, g._e, g._D[tr.dataset.mk], tr.dataset.mk, m[2], M[k]);
+  });
+  barra(); desenhar();
+  await atualizar();
+  setInterval(atualizar, 12e3);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) atualizar(); });
+}
+
+if (globalThis.document?.querySelector("#pt-quadro")) iniciar();
