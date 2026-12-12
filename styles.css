@@ -1244,7 +1244,7 @@ tr:hover .alr-b, .alr-b:focus-visible { opacity: .85; }
 @media (max-width: 640px) {
   .pt-tab, .pt-tab tbody { display: block; min-width: 0; }
   .pt-tab thead { display: none; }
-  .pt-tab tr { display: grid; grid-template-columns: 78px 68px 68px 1fr; gap: 6px 10px; padding: 12px 0; border-top: 1px solid var(--line); align-items: center; }
+  .pt-tab tr { display: grid; grid-template-columns: 76px 64px 64px 76px; gap: 6px 10px; padding: 12px 0; border-top: 1px solid var(--line); align-items: center; }
   .pt-tab td { border: 0; padding: 0; }
   .pt-tab td:nth-child(1) { grid-column: 1 / 3; }
   .pt-tab td:nth-child(2) { display: none; }
@@ -1254,6 +1254,7 @@ tr:hover .alr-b, .alr-b:focus-visible { opacity: .85; }
   .pt-tab td:nth-child(5)::before { content: "linha"; }
   .pt-tab td:nth-child(6)::before { content: "Over"; }
   .pt-tab td:nth-child(7)::before { content: "Under"; }
-  .pt-tab td:nth-child(n+5):nth-child(-n+7)::before { display: block; font-size: 11px; color: var(--ink-3); }
+  .pt-tab td:nth-child(8)::before { content: "outras"; }
+  .pt-tab td:nth-child(n+5):nth-child(-n+8)::before { display: block; font-size: 11px; color: var(--ink-3); }
   .pt-tab .pt-res { grid-column: 1 / -1; min-width: 0; }
 }

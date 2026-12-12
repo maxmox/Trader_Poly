@@ -96,11 +96,19 @@ export function projetar(g, e) {
 // o sinal validado que vale para este mercado agora (ou null)
 export function sinal(D, mk, e, lado, ev, minCesta = 30) {
   if (e.fim) return null;
-  if (e.antes) return (D.sinais || []).find((x) => x.mercado === `pre_${mk}` && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3)) || null;
+  if (e.antes) return (D.sinais || []).find((x) => !x.curva && x.mercado === `pre_${mk}` && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3)) || null;
   const tipo = tipoDe(mk, e);
   const quieto = e.ultCesta == null || Date.now() - e.ultCesta >= minCesta * 1e3;
-  return (D.sinais || []).find((x) => x.mercado === tipo && (!x.lado || x.lado === lado) && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3) && e.resta >= (x.resta_min ?? 0) && e.resta <= (x.resta_max ?? 1e9)
+  return (D.sinais || []).find((x) => !x.curva && x.mercado === tipo && (!x.lado || x.lado === lado) && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3) && e.resta >= (x.resta_min ?? 0) && e.resta <= (x.resta_max ?? 1e9)
     && (!x.periodos || x.periodos.includes(e.per)) && quieto) || null;
+}
+
+// casa fora da curva: a linha dela é pior que a das outras casas e o motor concorda (a favor) ou discorda (contra) daquele lado
+export function curva(D, tipo, L, outras, centroMotor, centroCasa) {
+  const r = (D.sinais || []).find((x) => x.curva && x.mercado === tipo), d = L - outras;
+  if (!r || !isFinite(d) || Math.abs(d) < r.curva.dif) return null;
+  const lado = d > 0 ? "Under" : "Over", m = (d > 0 ? -1 : 1) * (centroMotor - centroCasa);
+  return { lado, dif: Math.abs(d), estado: m >= r.curva.motor ? "favor" : m < 0 ? "contra" : "neutro", r };
 }
 
 const meia = (x) => Math.round(x - 0.5) + 0.5;
@@ -116,6 +124,7 @@ function linhaHtml(g, e, D, [mk, nome, feito, nota]) {
     <td><input class="pt-in" inputmode="decimal" data-k="L" value="${esc(String(L).replace(".", ","))}" placeholder="${v1(meia(med))}" aria-label="linha ${nome}"></td>
     <td><input class="pt-in pt-odd" inputmode="decimal" data-k="o" value="${esc(String(s.o ?? "").replace(".", ","))}" placeholder="1,87" aria-label="odd Over ${nome}"></td>
     <td><input class="pt-in pt-odd" inputmode="decimal" data-k="u" value="${esc(String(s.u ?? "").replace(".", ","))}" placeholder="1,87" aria-label="odd Under ${nome}"></td>
+    <td><input class="pt-in" inputmode="decimal" data-k="x" value="${esc(String(s.x ?? "").replace(".", ","))}" placeholder="–" aria-label="linha das outras casas, ${nome}"></td>
     <td class="pt-res">${resultado(g, e, dist, mk, feito, s)}</td></tr>`;
 }
 
@@ -133,20 +142,24 @@ const invPhi = (p) => { let a = -6, b = 6; for (let i = 0; i < 50; i++) { const 
 export function avaliar(D, dist, tipo, feito, s) {
   const L = Number(s.L), f = L - feito, oO = Number(s.o) || 1.87, oU = Number(s.u) || 1.87;
   // centro da casa pela linha e pelas odds sem margem; o centro usado mistura motor e casa
-  const pc = 1 / oO / (1 / oO + 1 / oU), c = L + dist.dp() * invPhi(pc), w = D.pesos?.[tipo] ?? (tipo.startsWith("pre") ? 0.3 : 0.75), desl = (1 - w) * (c - (feito + dist.media()));
+  // com a linha das outras casas, o lado "casa" da mistura é o consenso (¼ desta casa, ¾ das outras)
+  const pc = 1 / oO / (1 / oO + 1 / oU), cs = L + dist.dp() * invPhi(pc), outras = s.x == null || s.x === "" ? null : Number(s.x), c = outras == null ? cs : 0.25 * cs + 0.75 * outras, w = D.pesos?.[tipo] ?? (tipo.startsWith("pre") ? 0.3 : 0.75), desl = (1 - w) * (c - (feito + dist.media()));
   const inteira = Number.isInteger(L), P = (x) => dist.pOver(x - desl);
   const empate = inteira ? Math.max(0, P(f - 0.5) - P(f + 0.5)) : 0, pO = P(inteira ? f + 0.5 : f), pU = 1 - pO - empate;
-  return { pO, pU, empate, evO: pO * oO + empate - 1, evU: pU * oU + empate - 1 };
+  return { pO, pU, empate, evO: pO * oO + empate - 1, evU: pU * oU + empate - 1, cm: feito + dist.media(), cc: cs };
 }
 
 function resultado(g, e, dist, mk, feito, s) {
   if (s.L == null || s.L === "") return `<span class="muted">digite a linha</span>`;
-  const { pO, pU, empate, evO, evU } = avaliar(ST.D, dist, tipoDe(mk, e), feito, s);
+  const { pO, pU, empate, evO, evU, cm, cc } = avaliar(ST.D, dist, tipoDe(mk, e), feito, s);
   const lado = evO >= evU ? "o" : "u", ev = Math.max(evO, evU), p = lado === "o" ? pO : pU;
   const sg = sinal(ST.D, mk, e, lado === "o" ? "Over" : "Under", ev), forte = ev >= 0.03 ? `pt-${lado}` : "pt-n";
+  const cv = s.x == null || s.x === "" ? null : curva(ST.D, tipoDe(mk, e), Number(s.L), Number(s.x), cm, cc);
+  const cvTxt = !cv ? "" : cv.estado === "favor" ? `<br><span class="pt-sinal pt-s${cv.lado === "Over" ? "o" : "u"}" title="${esc(cv.r.porque)}">casa fora da curva e motor a favor do ${cv.lado} · ROI +${Math.round(100 * cv.r.roi)}%</span>`
+    : cv.estado === "contra" ? `<br><span class="muted" title="${esc(cv.r.porque)}">linha boa de ${cv.lado} só na aparência: motor contra (${Math.round(100 * cv.r.contra)}%)</span>` : "";
   return `<span class="${forte}"><b>${lado === "o" ? "Over" : "Under"}</b> ${pc0(p / (1 - empate))} · justa ${v1((1 - empate) / p, 2)} · EV ${ev >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * ev))}%</span>`
     + (sg ? `<br><span class="pt-sinal pt-s${lado}" title="${esc(sg.porque)}">sinal · ROI ${sg.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * sg.roi))}% em ${sg.jogos} jogos · ${sg.validado ? "validado" : "a validar"}</span>` : "")
-    + (ev > 0.3 ? `<br><span class="muted">EV alto demais: confira a linha e o placar</span>` : "");
+    + cvTxt + (ev > 0.3 ? `<br><span class="muted">EV alto demais: confira a linha e o placar</span>` : "");
 }
 
 const siglaJogo = (g) => `${g.fora} @ ${g.casa}`;
@@ -171,7 +184,7 @@ export function quadro(g, e) {
   g._D = D; g._e = e;
   const cab = e.antes ? "ainda não começou" : e.fim ? "encerrado" : `${esc(g.fora)} ${e.E.pf} × ${e.E.pc} ${esc(g.casa)} · ${e.per > 4 ? "prorrogação" : `Q${e.per}`} ${esc(e.rel)}`;
   return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}</span></div>
-    <div class="tbl-wrap"><table class="pt-tab"><thead><tr><th>Mercado</th><th>Feitos</th><th>Justa</th><th>Faixa 80%</th><th>Linha</th><th>Odd Over</th><th>Odd Under</th><th>Melhor lado</th></tr></thead>
+    <div class="tbl-wrap"><table class="pt-tab"><thead><tr><th>Mercado</th><th>Feitos</th><th>Justa</th><th>Faixa 80%</th><th>Linha</th><th>Odd Over</th><th>Odd Under</th><th title="média das linhas das outras casas no mesmo instante (opcional)">Outras casas</th><th>Melhor lado</th></tr></thead>
     <tbody>${e.fim ? "" : mercados(e).map((m) => linhaHtml(g, e, D, m)).join("")}</tbody></table></div>${preHtml(g)}`;
 }
 
