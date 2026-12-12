@@ -1233,6 +1233,8 @@ tr:hover .alr-b, .alr-b:focus-visible { opacity: .85; }
 .pt-faixa { color: var(--ink-3); white-space: nowrap; }
 .pt-in { width: 72px; font: 500 15px var(--mono); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
 .pt-odd { width: 62px; }
+.pt-auto { background: var(--accent-soft); border-color: transparent; }
+.pt-stake tr[data-g] { cursor: pointer; }
 .pt-res { min-width: 200px; font-size: 14px; }
 .pt-o { color: var(--good); }
 .pt-u { color: var(--bad); }
