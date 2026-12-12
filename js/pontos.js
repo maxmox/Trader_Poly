@@ -95,10 +95,11 @@ export function projetar(g, e) {
 
 // o sinal validado que vale para este mercado agora (ou null)
 export function sinal(D, mk, e, lado, ev, minCesta = 30) {
-  if (e.antes || e.fim) return null;
+  if (e.fim) return null;
+  if (e.antes) return (D.sinais || []).find((x) => x.mercado === `pre_${mk}` && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3)) || null;
   const tipo = tipoDe(mk, e);
   const quieto = e.ultCesta == null || Date.now() - e.ultCesta >= minCesta * 1e3;
-  return (D.sinais || []).find((x) => x.mercado === tipo && x.lado === lado && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3) && e.resta >= (x.resta_min ?? 0) && e.resta <= (x.resta_max ?? 1e9)
+  return (D.sinais || []).find((x) => x.mercado === tipo && (!x.lado || x.lado === lado) && ev >= x.ev_min && ev <= (x.ev_max ?? 0.3) && e.resta >= (x.resta_min ?? 0) && e.resta <= (x.resta_max ?? 1e9)
     && (!x.periodos || x.periodos.includes(e.per)) && quieto) || null;
 }
 
@@ -120,7 +121,7 @@ function linhaHtml(g, e, D, [mk, nome, feito, nota]) {
 
 // quanto pesa o motor contra a linha digitada, por mercado (medido fora da amostra em mistura.py; vem no dia.enc)
 function tipoDe(mk, e) {
-  if (e.antes) return "pre";
+  if (e.antes) return `pre_${mk}`;
   const p = e.intervalo && e.per < 4 ? e.per + 1 : e.per;
   if (mk === `q${e.per}` && !e.intervalo) return "andamento";
   if (mk === "jogo") return "jogo";
@@ -132,7 +133,7 @@ const invPhi = (p) => { let a = -6, b = 6; for (let i = 0; i < 50; i++) { const 
 export function avaliar(D, dist, tipo, feito, s) {
   const L = Number(s.L), f = L - feito, oO = Number(s.o) || 1.87, oU = Number(s.u) || 1.87;
   // centro da casa pela linha e pelas odds sem margem; o centro usado mistura motor e casa
-  const pc = 1 / oO / (1 / oO + 1 / oU), c = L + dist.dp() * invPhi(pc), w = D.pesos?.[tipo] ?? 0.75, desl = (1 - w) * (c - (feito + dist.media()));
+  const pc = 1 / oO / (1 / oO + 1 / oU), c = L + dist.dp() * invPhi(pc), w = D.pesos?.[tipo] ?? (tipo.startsWith("pre") ? 0.3 : 0.75), desl = (1 - w) * (c - (feito + dist.media()));
   const inteira = Number.isInteger(L), P = (x) => dist.pOver(x - desl);
   const empate = inteira ? Math.max(0, P(f - 0.5) - P(f + 0.5)) : 0, pO = P(inteira ? f + 0.5 : f), pU = 1 - pO - empate;
   return { pO, pU, empate, evO: pO * oO + empate - 1, evU: pU * oU + empate - 1 };
@@ -187,7 +188,7 @@ function desenhar() {
 function sinaisHtml(S) {
   if (!S?.length) return `<p class="muted">Nenhum sinal passou nos testes ainda.</p>`;
   return `<table class="estreita pt-regras"><thead><tr><th>Sinal</th><th>Quando</th><th>ROI</th><th>Jogos</th><th>Situação</th></tr></thead><tbody>${S.map((x) =>
-    `<tr><td><b class="pt-${x.lado === "Over" ? "o" : "u"}">${x.lado}</b> ${esc(x.nome)}</td><td>${esc(x.quando)}</td><td class="num">${x.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * x.roi))}%</td>
+    `<tr><td>${x.lado ? `<b class="pt-${x.lado === "Over" ? "o" : "u"}">${x.lado}</b> ` : ""}${esc(x.nome)}</td><td>${esc(x.quando)}</td><td class="num">${x.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * x.roi))}%</td>
     <td class="num">${x.jogos}</td><td>${x.validado ? "validado" : "a validar"}</td></tr>`).join("")}</tbody></table>`;
 }
 
