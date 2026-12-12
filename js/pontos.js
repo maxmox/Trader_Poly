@@ -88,9 +88,16 @@ export function mercados(e) {
   return L;
 }
 
+// o pré do jogo com o total digitado no campo "total do jogo antes de começar" (a linha anda entre a foto da manhã e o jogo)
+export function preAgora(g) {
+  const L = linhas()[`${g.id}|pre`]?.L, k = L >= 150 && L <= 320 ? L / (g.pre.pre_c + g.pre.pre_f) : 1;
+  return k === 1 ? g.pre : { ...g.pre, pre_c: g.pre.pre_c * k, pre_f: g.pre.pre_f * k, ppp_c: g.pre.ppp_c * k, ppp_f: g.pre.ppp_f * k, ppp_tm_c: g.pre.ppp_tm_c * k, ppp_tm_f: g.pre.ppp_tm_f * k };
+}
+
 export function projetar(g, e) {
-  ST.anc[g.id] ??= ST.motor.ancorar(g.pre);
-  return ST.motor.projetar(e.E, g.pre, ST.anc[g.id]);
+  const pre = preAgora(g), k = `${g.id}|${pre.pre_c.toFixed(2)}`;
+  ST.anc[k] ??= ST.motor.ancorar(pre);
+  return ST.motor.projetar(e.E, pre, ST.anc[k]);
 }
 
 // o sinal validado que vale para este mercado agora (ou null)
@@ -155,7 +162,7 @@ function resultado(g, e, dist, mk, feito, s) {
   const lado = evO >= evU ? "o" : "u", ev = Math.max(evO, evU), p = lado === "o" ? pO : pU;
   const sg = sinal(ST.D, mk, e, lado === "o" ? "Over" : "Under", ev), forte = ev >= 0.03 ? `pt-${lado}` : "pt-n";
   const cv = s.x == null || s.x === "" ? null : curva(ST.D, tipoDe(mk, e), Number(s.L), Number(s.x), cm, cc);
-  const cvTxt = !cv ? "" : cv.estado === "favor" ? `<br><span class="pt-sinal pt-s${cv.lado === "Over" ? "o" : "u"}" title="${esc(cv.r.porque)}">casa fora da curva e motor a favor do ${cv.lado} · ROI +${Math.round(100 * cv.r.roi)}%</span>`
+  const cvTxt = !cv || e.resta > (cv.r.curva.resta_max ?? 1e9) ? "" : cv.estado === "favor" ? `<br><span class="pt-sinal pt-s${cv.lado === "Over" ? "o" : "u"}" title="${esc(cv.r.porque)}">casa fora da curva e motor a favor do ${cv.lado} · ROI +${Math.round(100 * cv.r.roi)}%</span>`
     : cv.estado === "contra" ? `<br><span class="muted" title="${esc(cv.r.porque)}">linha boa de ${cv.lado} só na aparência: motor contra (${Math.round(100 * cv.r.contra)}%)</span>` : "";
   return `<span class="${forte}"><b>${lado === "o" ? "Over" : "Under"}</b> ${pc0(p / (1 - empate))} · justa ${v1((1 - empate) / p, 2)} · EV ${ev >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * ev))}%</span>`
     + (sg ? `<br><span class="pt-sinal pt-s${lado}" title="${esc(sg.porque)}">sinal · ROI ${sg.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * sg.roi))}% em ${sg.jogos} jogos · ${sg.validado ? "validado" : "a validar"}</span>` : "")
@@ -174,9 +181,10 @@ function barra() {
   }).join("");
 }
 
-function preHtml(g) {
-  const c = g.centros;
-  return `<p class="muted">Pré-jogo pelo motor: jogo ${v1(c.jogo)} · 1º ${v1(c.q1)} · 2º ${v1(c.q2)} · 3º ${v1(c.q3)} · 4º ${v1(c.q4)} · 1º tempo ${v1(c.h1)}. Linha usada: ${v1(g.pre_tot)}, ${esc(g.casa)} ${g.pre_hcp > 0 ? "+" : ""}${v1(g.pre_hcp)}.</p>`;
+function preHtml(g, e) {
+  const L = linhas()[`${g.id}|pre`]?.L;
+  return `<p class="muted pt-pre" data-mk="pre"><label>Total do jogo antes de começar <input class="pt-in" inputmode="decimal" data-k="L" value="${esc(String(L ?? "").replace(".", ","))}" placeholder="${v1(g.pre_tot)}"></label>
+    ${e.antes ? "Se a linha mudou desde a manhã, digite a de agora: a justa dos quartos acompanha." : "Foi o total usado na conta."} ${esc(g.casa)} ${g.pre_hcp > 0 ? "+" : ""}${v1(g.pre_hcp)}.</p>`;
 }
 
 export function quadro(g, e) {
@@ -185,13 +193,13 @@ export function quadro(g, e) {
   const cab = e.antes ? "ainda não começou" : e.fim ? "encerrado" : `${esc(g.fora)} ${e.E.pf} × ${e.E.pc} ${esc(g.casa)} · ${e.per > 4 ? "prorrogação" : `Q${e.per}`} ${esc(e.rel)}`;
   return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}</span></div>
     <div class="tbl-wrap"><table class="pt-tab"><thead><tr><th>Mercado</th><th>Feitos</th><th>Justa</th><th>Faixa 80%</th><th>Linha</th><th>Odd Over</th><th>Odd Under</th><th title="média das linhas das outras casas no mesmo instante (opcional)">Outras casas</th><th>Melhor lado</th></tr></thead>
-    <tbody>${e.fim ? "" : mercados(e).map((m) => linhaHtml(g, e, D, m)).join("")}</tbody></table></div>${preHtml(g)}`;
+    <tbody>${e.fim ? "" : mercados(e).map((m) => linhaHtml(g, e, D, m)).join("")}</tbody></table></div>${preHtml(g, e)}`;
 }
 
 function desenhar() {
   const g = ST.D.jogos.find((x) => x.id === ST.sel);
   if (!g) return;
-  const foco = document.activeElement?.closest?.("#pt-quadro") ? [document.activeElement.closest("tr").dataset.mk, document.activeElement.dataset.k] : null;
+  const foco = document.activeElement?.closest?.("#pt-quadro") ? [document.activeElement.closest("[data-mk]")?.dataset.mk, document.activeElement.dataset.k] : null;
   if (foco) return; // não apaga o que está sendo digitado
   const s = ST.sum[g.id];
   const e = s ? estadoDe(s) : { antes: true, fim: false, per: 1, resta: 720, pts: {}, E: { t: 0, pc: 0, pf: 0, poss_c: 0, poss_f: 0, bonus_c: 0, bonus_f: 0, tit_c: null, tit_f: null } };
@@ -234,11 +242,17 @@ async function iniciar() {
     if (b) { ST.sel = b.dataset.g; barra(); desenhar(); atualizar(); }
   };
   $("#pt-quadro").addEventListener("input", (ev) => {
-    const el = ev.target, tr = el.closest("tr"), g = ST.D.jogos.find((x) => x.id === ST.sel);
+    const el = ev.target, tr = el.closest("[data-mk]"), g = ST.D.jogos.find((x) => x.id === ST.sel);
     if (!tr || !g) return;
     const M = linhas(), k = `${g.id}|${tr.dataset.mk}`, v = el.value.trim().replace(",", ".");
     M[k] = { ...(M[k] || {}), [el.dataset.k]: v === "" || !isFinite(Number(v)) ? null : Number(v) };
     try { localStorage.setItem(CH, JSON.stringify(M)); } catch { /* sem armazenamento: vale só na tela */ }
+    if (tr.dataset.mk === "pre") { // refaz as justas sem mexer no campo que está sendo digitado
+      const n = document.createElement("div");
+      n.innerHTML = quadro(g, g._e);
+      document.querySelectorAll("#pt-quadro tr[data-mk]").forEach((x) => { const y = n.querySelector(`tr[data-mk="${x.dataset.mk}"]`); if (y) x.innerHTML = y.innerHTML; });
+      return;
+    }
     const m = mercados(g._e).find((x) => x[0] === tr.dataset.mk);
     tr.querySelector(".pt-res").innerHTML = resultado(g, g._e, g._D[tr.dataset.mk], tr.dataset.mk, m[2], M[k]);
   });
