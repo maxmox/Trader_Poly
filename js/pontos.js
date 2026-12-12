@@ -115,7 +115,7 @@ export function curva(D, tipo, L, outras, centroMotor, centroCasa) {
   const r = (D.sinais || []).find((x) => x.curva && x.mercado === tipo), d = L - outras;
   if (!r || !isFinite(d) || Math.abs(d) < r.curva.dif) return null;
   const lado = d > 0 ? "Under" : "Over", m = (d > 0 ? -1 : 1) * (centroMotor - centroCasa);
-  return { lado, dif: Math.abs(d), estado: m >= r.curva.motor ? "favor" : m < 0 ? "contra" : "neutro", r };
+  return { lado, dif: Math.abs(d), estado: m >= r.curva.motor && r.roi > 0 ? "favor" : m < 0 ? "contra" : "neutro", r };
 }
 
 const meia = (x) => Math.round(x - 0.5) + 0.5;
@@ -191,7 +191,10 @@ export function quadro(g, e) {
   const D = projetar(g, e);
   g._D = D; g._e = e;
   const cab = e.antes ? "ainda não começou" : e.fim ? "encerrado" : `${esc(g.fora)} ${e.E.pf} × ${e.E.pc} ${esc(g.casa)} · ${e.per > 4 ? "prorrogação" : `Q${e.per}`} ${esc(e.rel)}`;
-  return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}</span></div>
+  // com reservas em quadra (até 6 titulares somando os dois times) a regra ao vivo rende mais e o "contra" perde mais (q2_porque.py)
+  const nt = e.antes || e.fim || e.intervalo || e.per > 3 || e.E.tit_c == null || e.E.tit_f == null ? null : e.E.tit_c + e.E.tit_f;
+  const tit = nt == null ? "" : ` <span class="muted" title="Até 6 titulares em quadra: a favor do motor +11%, contra −20%. Com 7 ou mais: +2% e −6%.">· ${nt} de 10 titulares em quadra${nt <= 6 ? ", melhor hora" : ""}</span>`;
+  return `<div class="sec-head"><h2>${esc(siglaJogo(g))}</h2><span class="${e.antes ? "muted" : "num"}">${cab}${tit}</span></div>
     <div class="tbl-wrap"><table class="pt-tab"><thead><tr><th>Mercado</th><th>Feitos</th><th>Justa</th><th>Faixa 80%</th><th>Linha</th><th>Odd Over</th><th>Odd Under</th><th title="média das linhas das outras casas no mesmo instante (opcional)">Outras casas</th><th>Melhor lado</th></tr></thead>
     <tbody>${e.fim ? "" : mercados(e).map((m) => linhaHtml(g, e, D, m)).join("")}</tbody></table></div>${preHtml(g, e)}`;
 }
@@ -208,8 +211,8 @@ function desenhar() {
 
 function sinaisHtml(S) {
   if (!S?.length) return `<p class="muted">Nenhum sinal passou nos testes ainda.</p>`;
-  return `<table class="estreita pt-regras"><thead><tr><th>Sinal</th><th>Quando</th><th>ROI</th><th>Jogos</th><th>Situação</th></tr></thead><tbody>${S.map((x) =>
-    `<tr><td>${x.lado ? `<b class="pt-${x.lado === "Over" ? "o" : "u"}">${x.lado}</b> ` : ""}${esc(x.nome)}</td><td>${esc(x.quando)}</td><td class="num">${x.roi >= 0 ? "+" : "−"}${Math.abs(Math.round(100 * x.roi))}%</td>
+  return `<table class="estreita pt-regras"><thead><tr><th>Sinal</th><th>Quando</th><th>Motor a favor</th><th>Motor contra</th><th>Jogos</th><th>Situação</th></tr></thead><tbody>${S.map((x) =>
+    `<tr><td>${x.lado ? `<b class="pt-${x.lado === "Over" ? "o" : "u"}">${x.lado}</b> ` : ""}${esc(x.nome)}</td><td>${esc(x.quando)}</td><td class="num">${x.roi ? `${x.roi > 0 ? "+" : "−"}${Math.abs(Math.round(100 * x.roi))}%` : "não entrar"}</td><td class="num">${x.contra ? `−${Math.abs(Math.round(100 * x.contra))}%` : ""}</td>
     <td class="num">${x.jogos}</td><td>${x.validado ? "validado" : "a validar"}</td></tr>`).join("")}</tbody></table>`;
 }
 
