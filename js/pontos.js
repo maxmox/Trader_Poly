@@ -230,12 +230,19 @@ export function preparar(D) {
   return ST;
 }
 
+// de quando é a projeção; o dia do site vira às 6 h de Nova York
+export function fotoHtml(D, agora = Date.now()) {
+  const hoje = new Date(agora - 6 * 36e5).toLocaleDateString("en-CA", { timeZone: "America/New_York" }), dm = D.data.split("-").reverse().slice(0, 2).join("/");
+  return D.data === hoje ? `Projeções de ${dm}, com as linhas das ${hora(D.gerado_em)}.` : `<b class="pt-u">Projeções de ${dm}: ainda não há as de hoje.</b>`;
+}
+
 async function iniciar() {
   try { preparar(await globalThis.TP_ACESSO.decifrar("data/pontos/dia.enc")); } catch (e) {
     $("#pt-quadro").innerHTML = `<p class="muted">Projeções do dia indisponíveis (${esc(e.message)}).</p>`;
     return;
   }
   ST.sel = ST.D.jogos[0]?.id;
+  $("#pt-gerado").innerHTML = fotoHtml(ST.D);
   $("#pt-sinais").innerHTML = sinaisHtml(ST.D.sinais);
   $("#pt-jogos").onclick = (ev) => {
     const b = ev.target.closest("[data-g]");
