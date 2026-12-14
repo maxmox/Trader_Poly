@@ -48,6 +48,25 @@ function jogadores(L) {
     <td class="num muted">${p.tres == null ? "–" : `${sinal(p.tres)}%`}</td><td class="num muted">${sinal(p.perdas)}%</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+// nossa conta × linhas da FD e da DK (pré-jogo). Mercado = o que a linha e a odd projetam, média das duas casas
+const dif1 = (x) => sinal(x).replace(/^([+−]?\d+)$/, "$1,0");
+const casa = (x) => x == null ? `<td class="num muted">–</td>` : Array.isArray(x)
+  ? `<td class="num"${x[1] ? ` title="Over ${x[1].toFixed(2).replace(".", ",")} · Under ${(x[2] ?? 0).toFixed(2).replace(".", ",")}"` : ""}>${n1(x[0])}</td>` : `<td class="num">${n1(x)}</td>`;
+const tabLinhas = (tit, v) => !v.length ? "" : `<div><div class="tbl-wrap"><table class="fd-t cen-lin"><thead><tr><th>${tit}</th><th>conta</th><th>mercado</th><th>dif.</th><th>FD</th><th>DK</th></tr></thead><tbody>${v.map((x) =>
+  `<tr><td>${x.time ? `<b>${esc(x.nome)}</b> <small class="muted">${esc(x.time)}</small>` : esc(x.nome)}</td><td class="num"><b>${n1(x.conta)}</b></td><td class="num">${n1(x.merc)}</td>
+    <td class="num"><span class="${x.longe ? (x.longe > 0 ? "fun-o" : "fun-u") : "muted"}">${x.longe ? (x.longe > 0 ? "▲ " : "▼ ") : ""}${dif1(x.dif)}</span></td>${casa(x.fd)}${casa(x.dk)}</tr>`).join("")}</tbody></table></div></div>`;
+
+function contraLinhas(g) {
+  const l = g.linhas;
+  if (!l) return "";
+  const h = new Date(l.hora).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const v = l.regua?.pts?.[0], vies = v == null || Math.abs(v) < 0.2 ? "" : ` Nos pontos a conta de hoje fica em média ${n1(Math.abs(v))} ${v < 0 ? "abaixo" : "acima"} das linhas, e isso já está descontado na marca.`;
+  return bloco("Nossa conta × FD e DK", `linhas de ${h}`, `<div class="cen-duas">${tabLinhas("jogo", l.jogo)}${tabLinhas("pontos", l.pts)}${tabLinhas("rebotes", l.reb)}${tabLinhas("assistências", l.ast)}</div>
+    ${l.sem?.length ? `<p class="muted fd-fn">Sem linha de pontos: ${esc(l.sem.join(", "))}.</p>` : ""}
+    <p class="muted fun-nota">Mercado é o que a linha e a odd projetam juntas, média das duas casas. ▲▼ = mais longe da linha do que o comum hoje.${vies}
+      Nos nossos testes a linha antes do jogo acertou mais do que qualquer projeção: a diferença mostra onde o cenário discorda do mercado.</p>`);
+}
+
 const quem = (v, c) => `<ul class="cen-ul">${v.map((x) => `<li><b class="${c}">${esc(x.nome)}</b> ${esc(x.oque)} <span class="muted">${esc(x.porque)}</span></li>`).join("")}</ul>`;
 
 function conferencia(g) {
@@ -71,6 +90,7 @@ export function cenarioJogo(g) {
       ${L.ausentes.length ? `<p class="muted fd-fn">Fora: ${esc(L.ausentes.join(", "))}</p>` : ""}${medidas(L)}${semEles(L, o)}</div>`).join("")}</div>`)}
     ${bloco("Jogadores", "média da temporada → hoje", `<div class="cen-duas"><div><h5>Ganham</h5>${quem(t.ganha, "fun-o")}</div><div><h5>Perdem</h5>${quem(t.perde, "fun-u")}</div></div>
       <details class="fd-sub"><summary>todos os jogadores</summary>${jogadores(a)}${jogadores(b)}<p class="muted">O % pequeno é só o efeito da defesa, por minuto. Num jogo só o lado dá certo em 51 a 57% das vezes.</p></details>`)}
+    ${contraLinhas(g)}
     ${bloco("Ao vivo", "", lista(t.vivo) + (t.duvidas?.length ? `<h5>O que pode mudar a conta</h5>${lista(t.duvidas)}` : ""))}
     <p class="muted fun-nota">Feito ${g.feito ? new Date(g.feito).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}, com jogos até ${esc(g.base_ate.split("-").reverse().slice(0, 2).join("/"))}${g.faltam?.length ? ` (falta ${esc(g.faltam.join(" e "))})` : ""}.
     "Normal" é o ataque do time com o mando de hoje; "hoje" soma quem joga e a defesa que ele enfrenta. ▲▼ só no que foi validado. Serve para entender o jogo, não é aposta.</p>`;

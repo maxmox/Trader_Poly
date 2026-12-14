@@ -980,6 +980,7 @@ table.fd-jog { min-width: 640px; }
 .cen-duas table.fd-t { min-width: 0; }
 .cen-duas table.fd-t .num { white-space: nowrap; }
 .cen-duas .fd-div { width: 60px; }
+.cen-lin th:not(:first-child), .cen-lin td.num { text-align: right; }
 .cen-frase + .muted { margin-bottom: 14px; }
 @media (min-width: 1000px) { .cen-duas { grid-template-columns: 1fr 1fr; } }
 
