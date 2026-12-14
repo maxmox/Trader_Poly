@@ -1,8 +1,10 @@
 // Funis (funis.html, 08/12/2026, pedido do usuário): lê data/funis/<dia>.enc (CIFRADO: sai do dado do PropLine), gerado no
 // PC por nba_pbp/funil/site_funis.py na rotina do dia. FORMATO POR TIME (08/12): cada funil é um par defesa × grupo de
 // jogadores na mesma estatística, com o registro do par NAQUELE time; apostas = só os pares que já passaram no time.
+// Aba Cenário (14/12): o que um time muda no outro, em cenario.js (data/cenarios/<dia>.enc).
 // Aba Detalhado: um jogo por vez, por lado: funis do lado, pontos (dieta), rebotes e assistências (o porquê, depois).
 import { $, esc, pct } from "./formato.js";
+import { cenarioJogo } from "./cenario.js";
 
 async function json(u) {
   const r = await fetch(u, { cache: "no-cache" });
@@ -213,7 +215,7 @@ const COMO_LER = `<details class="fd-ler"><summary>Como ler (e o que já foi tes
   <li><b>Confronto e rank da defesa</b>: já estão no preço; servem para explicar o funil depois, não para apostar.</li>
   <li><b>Perfil</b>: posição (guarda, ala, ala-pivô, pivô) e estilo (pega tudo, box-out, condutor, passe extra…); o jogador pode ter vários.</li></ul></details>`;
 
-let DADOS = null, ABA = "resumo", JOGO = 0;
+let DADOS = null, ABA = location.hash === "#cenario" ? "cen" : "resumo", JOGO = 0, CEN = null, CJOGO = 0;
 
 function detalhado(D) {
   const sel = D.jogos.map((g, i) => `<button type="button" class="fd-jbtn" aria-pressed="${i === JOGO}" data-j="${i}">${esc(g.titulo)} <span class="muted">${hora(g.inicio)}</span></button>`).join("");
@@ -221,14 +223,22 @@ function detalhado(D) {
   return `${COMO_LER}<div class="fd-sel">${sel}</div>${g ? `<div class="fd-lados">${g.lados.map((l) => ladoDet(l.det)).join("")}</div>` : ""}`;
 }
 
+function cenarios() {
+  if (!CEN?.jogos.length) return `<p class="muted">Nenhum cenário publicado para este dia.</p>`;
+  const sel = CEN.jogos.length < 2 ? `<h2 class="fun-h">${esc(CEN.jogos[0].titulo)} <span class="muted">${hora(CEN.jogos[0].inicio)}</span></h2>`
+    : `<div class="fd-sel">${CEN.jogos.map((g, i) => `<button type="button" class="fd-jbtn" aria-pressed="${i === CJOGO}" data-c="${i}">${esc(g.titulo)} <span class="muted">${hora(g.inicio)}</span></button>`).join("")}</div>`;
+  return sel + cenarioJogo(CEN.jogos[CJOGO]);
+}
+
 function desenhar() {
   const D = DADOS, el = $("#funis");
   if (!D) return;
   const abas = `<div class="tabs" role="tablist" aria-label="Visão">
     <button type="button" role="tab" data-aba="resumo" aria-selected="${ABA === "resumo"}">Resumo</button>
-    <button type="button" role="tab" data-aba="det" aria-selected="${ABA === "det"}">Detalhado</button></div>`;
+    <button type="button" role="tab" data-aba="det" aria-selected="${ABA === "det"}">Detalhado</button>
+    <button type="button" role="tab" data-aba="cen" aria-selected="${ABA === "cen"}">Cenário</button></div>`;
   if (D.formato !== "time") { el.innerHTML = `<p class="muted">Funis deste dia no formato antigo (retirado em 08/12). Escolha outra data.</p>`; return; }
-  el.innerHTML = abas + (ABA === "resumo" ? `<h2 class="fun-h">Apostas de hoje <span class="muted">funis que já passaram no time</span></h2>${apostas(D)}
+  el.innerHTML = abas + (ABA === "cen" ? cenarios() : ABA === "resumo" ? `<h2 class="fun-h">Apostas de hoje <span class="muted">funis que já passaram no time</span></h2>${apostas(D)}
     <h2 class="fun-h">Funis por jogo</h2>${jogos(D)}
     <h2 class="fun-h">O método funciona?</h2>${metodo(D)}
     <p class="muted fun-nota">Funil = grupo de jogadores parecidos (posição + estilo) acima ou abaixo do normal contra um time específico,
@@ -238,6 +248,7 @@ function desenhar() {
     tinha 5+ apostas e ROI positivo antes daquele dia. Cego = apostar o mesmo lado nos pares sem funil: já paga a margem da casa;
     ficar acima dele (5 pp ou mais = valida) quer dizer que a margem está do outro lado. Abaixo do cego = a casa pesa a mão nesse lado.</p>` : detalhado(D));
   el.querySelectorAll("[data-aba]").forEach((b) => (b.onclick = () => { ABA = b.dataset.aba; desenhar(); }));
+  el.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { CJOGO = Number(b.dataset.c); desenhar(); }));
   el.querySelectorAll("[data-j]").forEach((b) => (b.onclick = () => { JOGO = Number(b.dataset.j); desenhar(); }));
 }
 
@@ -249,7 +260,11 @@ async function mostrar(dia) {
     el.innerHTML = `<p class="muted">Não foi possível abrir os funis de ${esc(dia)} (${esc(e.message)}).</p>`;
     return;
   }
-  JOGO = 0;
+  JOGO = CJOGO = 0;
+  CEN = null;
+  try { // só busca o dia que existe no índice (sem 404 no console)
+    if ((await json("data/cenarios/indice.json")).datas.includes(dia)) CEN = await globalThis.TP_ACESSO.decifrar(`data/cenarios/${dia}.enc`);
+  } catch { /* sem cenário: a aba avisa */ }
   $("#gerado").textContent = DADOS.gerado ? `atualizado ${new Date(DADOS.gerado).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "";
   desenhar();
 }

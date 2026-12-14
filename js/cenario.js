@@ -1,0 +1,77 @@
+// Aba Cenário da página Funis (14/12/2026, pedido do usuário): o que um time muda no outro, jogo a jogo. Lê
+// data/cenarios/<dia>.enc (CIFRADO), gerado por nba_pbp/funil/cenario.py publicar. Para entender o jogo, não é aposta.
+import { esc } from "./formato.js";
+
+const n1 = (x) => (x == null ? "–" : x.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+const n0 = (x) => (x == null ? "–" : Math.round(x).toLocaleString("pt-BR"));
+const sinal = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toLocaleString("pt-BR");
+const VER = { confirmada: "fun-validado", "provável": "fun-validando", derrubada: "fun-fraco" };
+const lista = (v) => `<ul class="cen-ul">${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+const bloco = (t, sub, corpo, aberto = true) => `<details class="fd-bloco"${aberto ? " open" : ""}><summary>${t}${sub ? ` <span class="muted">${sub}</span>` : ""}</summary>${corpo}</details>`;
+
+// barra divergente: quanto a medida sai do normal, em variação natural de um jogo (1 = barra cheia de um lado)
+function barra(m) {
+  const w = Math.min(50, (Math.abs(m.mv) / (m.varia || 1)) * 50);
+  return `<span class="fd-div"><i class="${m.mv > 0 ? "o" : "u"}" style="width:${w.toFixed(0)}%"></i></span>`;
+}
+
+function linhaMed(m) {
+  const u = m.pct ? "%" : "", c = m.forte ? (m.mv > 0 ? "fun-o" : "fun-u") : "muted";
+  return `<tr><td>${esc(m.nome)}</td><td class="num">${n1(m.normal)}${u}</td>
+    <td class="num"><span class="${c}">${m.forte ? (m.mv > 0 ? "▲ " : "▼ ") : ""}${n1(m.previsto)}${u}</span></td>
+    <td>${barra(m)}</td><td class="num muted">${m.dir}%</td></tr>`;
+}
+
+function medidas(L) {
+  const cab = `<thead><tr><th>por 100 posses</th><th>normal</th><th>hoje</th><th></th><th title="quantas vezes o método acertou a direção, na pior das duas temporadas">acerta</th></tr></thead>`;
+  const tab = (v) => `<div class="tbl-wrap"><table class="fd-t">${cab}<tbody>${v.map(linhaMed).join("")}</tbody></table></div>`;
+  const f = L.medidas.filter((m) => m.forte), r = L.medidas.filter((m) => !m.forte);
+  return (f.length ? tab(f) : `<p class="muted">Nada foge do normal dele.</p>`)
+    + `<details class="fd-sub"><summary>perto do normal (${r.length})</summary>${tab(r)}</details>`;
+}
+
+function semEles(L, outro) {
+  const D = outro.defesa_sem;
+  if (!D?.tipos.length) return "";
+  return `<p class="fd-fn"><b>Defesa do ${esc(outro.time)} sem ${esc(D.quem.join(" e "))}</b> <span class="muted">(por 48 min)</span>: ${D.tipos.map((t) =>
+    `${esc(t.nome)} ${n1(t.com)} → <b class="${t.sem > t.com ? "fun-o" : "fun-u"}">${n1(t.sem)}</b>`).join(" · ")}</p>`;
+}
+
+function celula([med, hoje, conf]) {
+  const d = hoje - med, forte = Math.abs(d) >= 0.5 && Math.abs(d) >= 0.08 * Math.max(med, 1);
+  return `<td class="num">${n1(med)} → <b class="${forte ? (d > 0 ? "fun-o" : "fun-u") : ""}">${n1(hoje)}</b> <small class="muted">${sinal(conf)}%</small></td>`;
+}
+
+function jogadores(L) {
+  return `<div class="tbl-wrap"><table class="fd-t fd-jog"><thead><tr><th>${esc(L.time)}</th><th>min</th><th>pontos</th><th>rebotes</th><th>assistências</th><th>3 tentados</th><th>perdas</th></tr></thead><tbody>${L.jog.map((p) =>
+    `<tr><td><b>${esc(p.nome)}</b></td><td class="num">${n0(p.min0)} → ${n0(p.min)}</td>${celula(p.pts)}${celula(p.reb)}${celula(p.ast)}
+    <td class="num muted">${p.tres == null ? "–" : `${sinal(p.tres)}%`}</td><td class="num muted">${sinal(p.perdas)}%</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+const quem = (v, c) => `<ul class="cen-ul">${v.map((x) => `<li><b class="${c}">${esc(x.nome)}</b> ${esc(x.oque)} <span class="muted">${esc(x.porque)}</span></li>`).join("")}</ul>`;
+
+function conferencia(g) {
+  const c = g.conferencia;
+  if (!c) return "";
+  return bloco("Como foi", `direção certa em ${c.certas} de ${c.total}`, `<p>${Object.entries(c.placar).map(([t, p]) => `${esc(t)} <b>${p}</b>`).join(" × ")}</p>
+    <div class="tbl-wrap"><table class="fd-t"><thead><tr><th></th><th>normal</th><th>previsto</th><th>real</th><th></th></tr></thead><tbody>${c.itens.map((i) =>
+    `<tr><td>${esc(i.time)} ${esc(i.nome)}</td><td class="num">${n1(i.normal)}</td><td class="num">${n1(i.previsto)}</td><td class="num"><b>${n1(i.real)}</b></td><td class="${i.certo ? "fun-o" : "fun-u"}">${i.certo ? "✓" : "✗"}</td></tr>`).join("")}</tbody></table></div>`);
+}
+
+export function cenarioJogo(g) {
+  const t = g.leitura, [a, b] = g.lados;
+  const merc = g.handicap == null ? "" : ` · mercado ${esc(b.time)} ${sinal(g.handicap)} e total ${n1(g.total)}`;
+  return `<p class="cen-frase">${esc(t.frase)}</p>
+    <p class="muted">Conta: ${esc(a.time)} ${g.placar[a.time]} × ${esc(b.time)} ${g.placar[b.time]}, ritmo ${n1(g.ritmo)}${merc}</p>
+    ${conferencia(g)}
+    ${bloco("Hipóteses testadas", "", `<div class="cen-hip">${t.hipoteses.map((h) => `<div><span class="fun-tag ${VER[h.veredito] ?? ""}">${esc(h.veredito)}</span>
+      <div><b>${esc(h.texto)}</b><br><span class="muted">${esc(h.porque)}</span></div></div>`).join("")}</div>`)}
+    ${bloco("Como uma coisa puxa a outra", "", lista(t.corrente))}
+    ${bloco("O que muda em cada ataque", "", `<div class="cen-duas">${[[a, b], [b, a]].map(([L, o]) => `<div><h5>${esc(L.time)} no ataque</h5>
+      ${L.ausentes.length ? `<p class="muted fd-fn">Fora: ${esc(L.ausentes.join(", "))}</p>` : ""}${medidas(L)}${semEles(L, o)}</div>`).join("")}</div>`)}
+    ${bloco("Jogadores", "média da temporada → hoje", `<div class="cen-duas"><div><h5>Ganham</h5>${quem(t.ganha, "fun-o")}</div><div><h5>Perdem</h5>${quem(t.perde, "fun-u")}</div></div>
+      <details class="fd-sub"><summary>todos os jogadores</summary>${jogadores(a)}${jogadores(b)}<p class="muted">O % pequeno é só o efeito da defesa, por minuto. Num jogo só o lado dá certo em 51 a 57% das vezes.</p></details>`)}
+    ${bloco("Ao vivo", "", lista(t.vivo) + (t.duvidas?.length ? `<h5>O que pode mudar a conta</h5>${lista(t.duvidas)}` : ""))}
+    <p class="muted fun-nota">Feito ${g.feito ? new Date(g.feito).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}, com jogos até ${esc(g.base_ate.split("-").reverse().slice(0, 2).join("/"))}${g.faltam?.length ? ` (falta ${esc(g.faltam.join(" e "))})` : ""}.
+    "Normal" é o ataque do time com o mando de hoje; "hoje" soma quem joga e a defesa que ele enfrenta. ▲▼ só no que foi validado. Serve para entender o jogo, não é aposta.</p>`;
+}

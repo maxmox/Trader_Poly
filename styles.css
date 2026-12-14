@@ -969,6 +969,19 @@ table.fd-jog { min-width: 640px; }
 .fd-sub { margin: 4px 0; font-size: 12.5px; }
 .fd-sub > summary { color: var(--ink-2); }
 .fd-sub table { margin: 4px 0 6px; }
+/* aba Cenário da página Funis (js/cenario.js) */
+.cen-frase { font-size: 16px; line-height: 1.5; max-width: 80ch; margin: 6px 0 4px; }
+.cen-ul { margin: 2px 0 8px; padding-left: 18px; display: grid; gap: 5px; font-size: 13.5px; max-width: 90ch; }
+.cen-hip { display: grid; gap: 9px; font-size: 13.5px; margin: 2px 0 8px; max-width: 95ch; }
+.cen-hip > div { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: start; }
+.cen-hip .fun-tag { justify-self: start; margin-top: 2px; }
+.cen-duas { display: grid; gap: 14px 30px; }
+.cen-duas > div { min-width: 0; }
+.cen-duas table.fd-t { min-width: 0; }
+.cen-duas table.fd-t .num { white-space: nowrap; }
+.cen-duas .fd-div { width: 60px; }
+.cen-frase + .muted { margin-bottom: 14px; }
+@media (min-width: 1000px) { .cen-duas { grid-template-columns: 1fr 1fr; } }
 
 /* Achados dos estudos por time (10/12/2026): chips estilo item do World of Warcraft (js/achados.js). A cor é a raridade;
    a seta segue a regra do site (verde = Over, vermelho = Under). Fundo escuro nos dois temas, como o item do jogo. */
