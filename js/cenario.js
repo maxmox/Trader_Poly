@@ -67,7 +67,41 @@ function contraLinhas(g) {
       Nos nossos testes a linha antes do jogo acertou mais do que qualquer projeção: a diferença mostra onde o cenário discorda do mercado.</p>`);
 }
 
-const quem = (v, c) => `<ul class="cen-ul">${v.map((x) => `<li><b class="${c}">${esc(x.nome)}</b> ${esc(x.oque)} <span class="muted">${esc(x.porque)}</span></li>`).join("")}</ul>`;
+const quem = (v, c) => `<ul class="cen-ul">${v.map((x) => x.fora ? `<li class="muted"><b>${esc(x.nome)}</b> saiu da conta (fora hoje)</li>`
+  : `<li><b class="${c}">${esc(x.nome)}</b> ${esc(x.oque)} <span class="muted">${esc(x.porque)}</span></li>`).join("")}</ul>`;
+const hm = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+
+// 15/12/2026: ausência nova → recálculo no PC do usuário (nba_pbp/funil/cenario_auto.py, servidor 127.0.0.1:8767).
+// O estado (pc) e os cliques ficam em funis.js; aqui só o desenho.
+function atualizacoes(t) {
+  const v = t.atualizacoes || [];
+  if (!v.length) return "";
+  const corpo = v.map((a, i) => `${i ? `<h5>${esc(hm(a.hora))}${a.noticia ? ` · ${esc(a.noticia)}` : ""}</h5>` : ""}
+    ${a.avisos?.length ? `<p class="fd-fn"><b>${a.avisos.map(esc).join(" ")}</b></p>` : ""}${lista(a.itens)}`).join("")
+    + (t.auto ? "" : `<p class="muted fun-nota">O texto ${t.escrita ? `foi escrito em ${esc(hm(t.escrita))}` : "é de antes"}; as tabelas e os números de quem ganha e perde já são da conta nova.</p>`);
+  return bloco(`Atualizado em ${esc(hm(v[0].hora))}`, esc(v[0].noticia || ""), corpo);
+}
+
+export function painelPC(g, pc) {
+  if (!pc) return "";
+  const titulo = "Ausência nova: recalcular no meu PC";
+  if (!pc.ligado) {
+    return bloco(titulo, pc.msg ? esc(pc.msg) : "", `<p class="muted fd-fn">Com o servidor aberto no PC (<b>nba_pbp\\cenario_servidor.cmd</b>), marque aqui quem está fora e o PC refaz
+      os minutos, o cenário e publica. Sem o site: <code>python funil/cenario_auto.py fora "Nome"</code> na pasta nba_pbp.</p>
+      <p><button type="button" data-pcon>Conectar ao meu PC</button></p>`, false);
+  }
+  const marc = [...pc.fora].map((n) => `fora ${n}`).concat([...pc.joga].map((n) => `volta ${n}`));
+  const btn = (n, tipo) => `<button type="button" class="fd-jbtn" data-pcm="${tipo}" data-n="${esc(n)}" aria-pressed="${pc[tipo].has(n)}">${esc(n)}</button>`;
+  const lado = (L) => `<div><h5>${esc(L.time)} <span class="muted">toque em quem está fora</span></h5><p class="cen-pc">${L.jog.map((p) => btn(p.nome, "fora")).join("")}</p>
+    ${L.ausentes.length ? `<h5 class="muted">fora na conta: toque se voltou</h5><p class="cen-pc">${L.ausentes.map((n) => btn(n, "joga")).join("")}</p>` : ""}</div>`;
+  return bloco(titulo, pc.ocupado ? "recalculando…" : pc.doPC ? "PC conectado · aba lida do PC" : "PC conectado", `<p class="muted fd-fn">O PC refaz os minutos
+    da análise só deste jogo, remonta o cenário e publica (Painel e esta aba). Leva alguns minutos; aqui aparece na hora, no site público em 10 a 15 min.</p>
+    <div class="cen-duas">${lado(g.lados[0])}${lado(g.lados[1])}</div>
+    <p class="cen-pc"><input type="text" data-pcnome placeholder="outro nome (sobrenome basta)" aria-label="outro nome"><button type="button" class="fd-jbtn" data-pcadd>marcar fora</button></p>
+    <p><button type="button" data-pcgo${pc.ocupado || !marc.length ? " disabled" : ""}>Recalcular${marc.length ? `: ${esc(marc.join(", "))}` : ""}</button>
+      <span class="muted">${esc(pc.msg || "")}</span></p>
+    ${pc.log?.length ? `<pre class="cen-log">${esc(pc.log.join("\n"))}</pre>` : ""}`, pc.ocupado || marc.length > 0 || !!pc.msg);
+}
 
 function conferencia(g) {
   const c = g.conferencia;
@@ -77,21 +111,23 @@ function conferencia(g) {
     `<tr><td>${esc(i.time)} ${esc(i.nome)}</td><td class="num">${n1(i.normal)}</td><td class="num">${n1(i.previsto)}</td><td class="num"><b>${n1(i.real)}</b></td><td class="${i.certo ? "fun-o" : "fun-u"}">${i.certo ? "✓" : "✗"}</td></tr>`).join("")}</tbody></table></div>`);
 }
 
-export function cenarioJogo(g) {
+export function cenarioJogo(g, pc) {
   const t = g.leitura, [a, b] = g.lados;
   const merc = g.handicap == null ? "" : ` · mercado ${esc(b.time)} ${sinal(g.handicap)} e total ${n1(g.total)}`;
-  return `<p class="cen-frase">${esc(t.frase)}</p>
+  return `<p class="cen-frase">${t.auto ? `<span class="fun-tag">leitura automática</span> ` : ""}${esc(t.frase)}</p>
     <p class="muted">Conta: ${esc(a.time)} ${g.placar[a.time]} × ${esc(b.time)} ${g.placar[b.time]}, ritmo ${n1(g.ritmo)}${merc}</p>
+    ${atualizacoes(t)}
     ${conferencia(g)}
-    ${bloco("Hipóteses testadas", "", `<div class="cen-hip">${t.hipoteses.map((h) => `<div><span class="fun-tag ${VER[h.veredito] ?? ""}">${esc(h.veredito)}</span>
+    ${!t.hipoteses?.length ? "" : bloco(t.auto ? "Regras que valem hoje" : "Hipóteses testadas", t.auto ? "catálogo, não estão na conta" : "", `<div class="cen-hip">${t.hipoteses.map((h) => `<div><span class="fun-tag ${VER[h.veredito] ?? ""}">${esc(h.veredito)}</span>
       <div><b>${esc(h.texto)}</b><br><span class="muted">${esc(h.porque)}</span></div></div>`).join("")}</div>`)}
-    ${bloco("Como uma coisa puxa a outra", "", lista(t.corrente))}
+    ${t.corrente?.length ? bloco("Como uma coisa puxa a outra", "", lista(t.corrente)) : ""}
     ${bloco("O que muda em cada ataque", "", `<div class="cen-duas">${[[a, b], [b, a]].map(([L, o]) => `<div><h5>${esc(L.time)} no ataque</h5>
       ${L.ausentes.length ? `<p class="muted fd-fn">Fora: ${esc(L.ausentes.join(", "))}</p>` : ""}${medidas(L)}${semEles(L, o)}</div>`).join("")}</div>`)}
     ${bloco("Jogadores", "média da temporada → hoje", `<div class="cen-duas"><div><h5>Ganham</h5>${quem(t.ganha, "fun-o")}</div><div><h5>Perdem</h5>${quem(t.perde, "fun-u")}</div></div>
       <details class="fd-sub"><summary>todos os jogadores</summary>${jogadores(a)}${jogadores(b)}<p class="muted">O % pequeno é só o efeito da defesa, por minuto. Num jogo só o lado dá certo em 51 a 57% das vezes.</p></details>`)}
     ${contraLinhas(g)}
     ${bloco("Ao vivo", "", lista(t.vivo) + (t.duvidas?.length ? `<h5>O que pode mudar a conta</h5>${lista(t.duvidas)}` : ""))}
+    ${painelPC(g, pc)}
     <p class="muted fun-nota">Feito ${g.feito ? new Date(g.feito).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}, com jogos até ${esc(g.base_ate.split("-").reverse().slice(0, 2).join("/"))}${g.faltam?.length ? ` (falta ${esc(g.faltam.join(" e "))})` : ""}.
     "Normal" é o ataque do time com o mando de hoje; "hoje" soma quem joga e a defesa que ele enfrenta. ▲▼ só no que foi validado. Serve para entender o jogo, não é aposta.</p>`;
 }

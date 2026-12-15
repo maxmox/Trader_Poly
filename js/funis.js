@@ -215,7 +215,80 @@ const COMO_LER = `<details class="fd-ler"><summary>Como ler (e o que já foi tes
   <li><b>Confronto e rank da defesa</b>: já estão no preço; servem para explicar o funil depois, não para apostar.</li>
   <li><b>Perfil</b>: posição (guarda, ala, ala-pivô, pivô) e estilo (pega tudo, box-out, condutor, passe extra…); o jogador pode ter vários.</li></ul></details>`;
 
-let DADOS = null, ABA = location.hash === "#cenario" ? "cen" : "resumo", JOGO = 0, CEN = null, CJOGO = 0;
+let DADOS = null, ABA = location.hash === "#cenario" ? "cen" : "resumo", JOGO = 0, CEN = null, CJOGO = 0, DIA = null;
+
+// 15/12/2026 (pedido do usuário): ausência nova marcada aqui → o PC dele recalcula (nba_pbp/funil/cenario_auto.py servidor,
+// só em 127.0.0.1). Só tenta o PC depois de "Conectar ao meu PC" neste aparelho (no celular não pede acesso à rede local à toa).
+const PC = "http://127.0.0.1:8767", PC_CH = "traderpoly.pc";
+let PCX = { ligado: false, ocupado: false, msg: "", log: [], fora: new Set(), joga: new Set() };
+const pcFetch = (p, o = {}) => fetch(PC + p, { ...o, targetAddressSpace: "loopback", cache: "no-store",
+  headers: { ...(o.headers || {}), "X-Acesso": globalThis.TP_ACESSO?.token?.() || "" } });
+const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "");
+
+async function pcLigar(dia) {
+  try {
+    const r = await fetch(PC + "/api/ping", { signal: AbortSignal.timeout(2000), targetAddressSpace: "loopback", cache: "no-store" });
+    const e = r.ok ? await r.json() : null;
+    PCX.ligado = !!e?.ok;
+    PCX.ocupado = !!e?.ocupado;
+  } catch { PCX.ligado = false; }
+  if (!PCX.ligado) { PCX.msg = "o PC não respondeu: o servidor está aberto?"; return; }
+  PCX.msg = "";
+  try { localStorage.setItem(PC_CH, "1"); } catch { /* sem localStorage */ }
+  await pcCenarios(dia);
+  if (PCX.ocupado) acompanhar();
+}
+
+async function pcCenarios(dia) {
+  try {
+    const r = await pcFetch(`/api/cenarios/${dia}`);
+    const D = r.ok ? await r.json() : null;
+    if (D?.jogos?.length && dia === DIA) {
+      const t = CEN?.jogos[CJOGO]?.titulo;
+      CEN = D;
+      PCX.doPC = true;
+      CJOGO = Math.max(0, CEN.jogos.findIndex((g) => g.titulo === t));
+    }
+  } catch { /* fica o do site */ }
+}
+
+async function recalcularPC() {
+  PCX.msg = "enviando ao PC…";
+  desenhar();
+  try {
+    const r = await pcFetch("/api/recalcular", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ data: DIA, fora: [...PCX.fora], joga: [...PCX.joga] }) });
+    const j = await r.json();
+    if (j.erro) { PCX.msg = `Erro: ${j.erro}`; desenhar(); return; }
+    PCX.ocupado = true; PCX.msg = `recalculando no PC desde ${hm(j.inicio)}…`; PCX.log = [];
+    PCX.fora.clear(); PCX.joga.clear();
+    desenhar();
+    acompanhar();
+  } catch (e) { PCX.msg = `o PC não respondeu (${e.message})`; desenhar(); }
+}
+
+let ACOMP = false;
+async function acompanhar() {
+  if (ACOMP) return;
+  ACOMP = true;
+  try {
+    for (;;) {
+      await new Promise((ok) => setTimeout(ok, 4000));
+      let e;
+      try { e = await (await pcFetch("/api/estado")).json(); } catch { continue; }
+      PCX.log = e.log || [];
+      if (!e.ocupado) {
+        PCX.ocupado = false;
+        PCX.msg = e.sucesso ? `Pronto às ${hm(e.fim)}. No site público entra em 10 a 15 min.` : `Falhou às ${hm(e.fim)}: veja o registro abaixo.`;
+        await pcCenarios(DIA);
+        desenhar();
+        return;
+      }
+      const pre = document.querySelector(".cen-log");
+      if (pre) pre.textContent = PCX.log.join("\n"); else if (ABA === "cen") desenhar();
+    }
+  } finally { ACOMP = false; }
+}
 
 function detalhado(D) {
   const sel = D.jogos.map((g, i) => `<button type="button" class="fd-jbtn" aria-pressed="${i === JOGO}" data-j="${i}">${esc(g.titulo)} <span class="muted">${hora(g.inicio)}</span></button>`).join("");
@@ -227,7 +300,7 @@ function cenarios() {
   if (!CEN?.jogos.length) return `<p class="muted">Nenhum cenário publicado para este dia.</p>`;
   const sel = CEN.jogos.length < 2 ? `<h2 class="fun-h">${esc(CEN.jogos[0].titulo)} <span class="muted">${hora(CEN.jogos[0].inicio)}</span></h2>`
     : `<div class="fd-sel">${CEN.jogos.map((g, i) => `<button type="button" class="fd-jbtn" aria-pressed="${i === CJOGO}" data-c="${i}">${esc(g.titulo)} <span class="muted">${hora(g.inicio)}</span></button>`).join("")}</div>`;
-  return sel + cenarioJogo(CEN.jogos[CJOGO]);
+  return sel + cenarioJogo(CEN.jogos[CJOGO], PCX);
 }
 
 function desenhar() {
@@ -250,6 +323,18 @@ function desenhar() {
   el.querySelectorAll("[data-aba]").forEach((b) => (b.onclick = () => { ABA = b.dataset.aba; desenhar(); }));
   el.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { CJOGO = Number(b.dataset.c); desenhar(); }));
   el.querySelectorAll("[data-j]").forEach((b) => (b.onclick = () => { JOGO = Number(b.dataset.j); desenhar(); }));
+  el.querySelectorAll("[data-pcm]").forEach((b) => (b.onclick = () => {
+    const s = PCX[b.dataset.pcm], n = b.dataset.n;
+    if (s.has(n)) s.delete(n); else s.add(n);
+    desenhar();
+  }));
+  const on = el.querySelector("[data-pcon]");
+  if (on) on.onclick = async () => { PCX.msg = "procurando o PC…"; desenhar(); await pcLigar(DIA); desenhar(); };
+  const add = el.querySelector("[data-pcadd]"), nome = el.querySelector("[data-pcnome]");
+  if (add) add.onclick = () => { const n = nome.value.trim(); if (n) { PCX.fora.add(n); desenhar(); } };
+  if (nome) nome.onkeydown = (ev) => { if (ev.key === "Enter") add.click(); };
+  const go = el.querySelector("[data-pcgo]");
+  if (go) go.onclick = recalcularPC;
 }
 
 async function mostrar(dia) {
@@ -262,9 +347,14 @@ async function mostrar(dia) {
   }
   JOGO = CJOGO = 0;
   CEN = null;
+  DIA = dia;
+  PCX = { ligado: false, ocupado: false, msg: "", log: [], fora: new Set(), joga: new Set() };
   try { // só busca o dia que existe no índice (sem 404 no console)
     if ((await json("data/cenarios/indice.json")).datas.includes(dia)) CEN = await globalThis.TP_ACESSO.decifrar(`data/cenarios/${dia}.enc`);
   } catch { /* sem cenário: a aba avisa */ }
+  let lembra = null;
+  try { lembra = localStorage.getItem(PC_CH); } catch { /* sem localStorage */ }
+  if (lembra === "1") await pcLigar(dia);
   $("#gerado").textContent = DADOS.gerado ? `atualizado ${new Date(DADOS.gerado).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "";
   desenhar();
 }
