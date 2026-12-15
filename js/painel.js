@@ -818,7 +818,19 @@ export function chanceLinha(tab, aid, t, partes, feito, L, ctx = null) {
     over = o2;
   }
   const push = Number.isInteger(alvo) ? Math.max(0, ateL - over) : 0;
-  return { over, under: Math.max(0, 1 - over - push), push, dp: Math.sqrt(varr) };
+  let under = Math.max(0, 1 - over - push);
+  if (ctx && partes.length === 1) under = underQ4(tab, t, over, push, under);
+  return { over, under, push, dp: Math.sqrt(varr) };
+}
+// Under no meio do Q4 (15/12/2026, pedido do usuário; sim_fd no Q4 6:00): a chance de Over sai ~3,5 pp ABAIXO do real nos
+// dois períodos; a recal logística (a + b·logit da chance sem empate) melhora o log-loss nas duas direções, mas dilui o
+// Over EV ≥ 6% e melhora o Under → vale SÓ para o Under e nunca o sobe (o Over fica como está). Tabela "under_q4" =
+// {t: [ini, fim) em segundos de jogo, w: [a, b]}; sem o bloco, nada muda.
+function underQ4(tab, t, over, push, under) {
+  const u = tab?.under_q4;
+  if (!u?.w || !(t >= u.t[0] && t < u.t[1])) return under;
+  const pr = 1 / (1 + Math.exp(-(u.w[0] + u.w[1] * lgt(over / Math.max(1e-9, 1 - push)))));
+  return Math.min(under, Math.max(0, (1 - pr) * (1 - push)));
 }
 
 // Simulador (18/11, pedido do usuário: "transforma a projeção em odd de Over e Under"): chance numa linha L para o
