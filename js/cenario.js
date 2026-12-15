@@ -109,7 +109,22 @@ function conferencia(g) {
   if (!c) return "";
   return bloco("Como foi", `direção certa em ${c.certas} de ${c.total}`, `<p>${Object.entries(c.placar).map(([t, p]) => `${esc(t)} <b>${p}</b>`).join(" × ")}</p>
     <div class="tbl-wrap"><table class="fd-t"><thead><tr><th></th><th>normal</th><th>previsto</th><th>real</th><th></th></tr></thead><tbody>${c.itens.map((i) =>
-    `<tr><td>${esc(i.time)} ${esc(i.nome)}</td><td class="num">${n1(i.normal)}</td><td class="num">${n1(i.previsto)}</td><td class="num"><b>${n1(i.real)}</b></td><td class="${i.certo ? "fun-o" : "fun-u"}">${i.certo ? "✓" : "✗"}</td></tr>`).join("")}</tbody></table></div>`);
+    `<tr><td>${esc(i.time)} ${esc(i.nome)}</td><td class="num">${n1(i.normal)}</td><td class="num">${n1(i.previsto)}</td><td class="num"><b>${n1(i.real)}</b></td><td class="${i.certo ? "fun-o" : "fun-u"}">${i.certo ? "✓" : "✗"}</td></tr>`).join("")}</tbody></table></div>${desacordo(c.desacordo)}`);
+}
+
+// conta × mercado (15/12/2026): onde discordaram, quem acertou e por quê (minutos, performance; no time, ritmo ou acerto de arremesso)
+const EST_NOME = { pts: "pontos", reb: "rebotes", ast: "assistências" };
+function desacordo(d) {
+  if (!d || (!d.time && !d.jog?.length)) return "";
+  const quem = (q) => (q === "conta" ? "a conta" : "o mercado");
+  const t = d.time ? `<p>Total do jogo: conta sem o mercado ${n1(d.time.conta)} × mercado ${n1(d.time.merc)} → <b>${d.time.real}</b>. Acertou <b>${quem(d.time.quem)}</b> (${esc(d.time.por)};
+    ${n1(d.time.posses)} posses × ${n1(d.time.posses_conta)} na conta; acerto de arremesso ${sinal(d.time.sorte)} pontos sobre o esperado).</p>` : "";
+  const n = d.jog?.length || 0, nc = (d.jog || []).filter((z) => z.quem === "conta").length;
+  const j = n ? `<p class="muted">Jogadores em que a conta e a média da FD/DK discordaram: a conta acertou o lado em ${nc} de ${n}.</p>
+    <div class="tbl-wrap"><table class="fd-t"><thead><tr><th></th><th>conta</th><th>mercado</th><th>real</th><th>min</th><th>acertou</th><th>por quê</th></tr></thead><tbody>${d.jog.slice(0, 12).map((z) =>
+    `<tr><td>${esc(z.nome)} <span class="muted">${esc(EST_NOME[z.est] || z.est)}</span></td><td class="num">${n1(z.conta)}</td><td class="num">${n1(z.merc)}</td><td class="num"><b>${z.real}</b></td>
+    <td class="num">${z.min}→${z.min_real}</td><td>${z.quem === "conta" ? "<b>conta</b>" : "mercado"}</td><td>${esc(z.por)}</td></tr>`).join("")}</tbody></table></div>` : "";
+  return `<h5>Conta × mercado <span class="muted">quem acertou e por quê</span></h5>${t}${j}`;
 }
 
 export function cenarioJogo(g, pc) {
