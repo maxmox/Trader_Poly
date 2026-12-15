@@ -95,7 +95,8 @@ export function painelPC(g, pc) {
   const lado = (L) => `<div><h5>${esc(L.time)} <span class="muted">toque em quem está fora</span></h5><p class="cen-pc">${L.jog.map((p) => btn(p.nome, "fora")).join("")}</p>
     ${L.ausentes.length ? `<h5 class="muted">fora na conta: toque se voltou</h5><p class="cen-pc">${L.ausentes.map((n) => btn(n, "joga")).join("")}</p>` : ""}</div>`;
   return bloco(titulo, pc.ocupado ? "recalculando…" : pc.doPC ? "PC conectado · aba lida do PC" : "PC conectado", `<p class="muted fd-fn">O PC refaz os minutos
-    da análise só deste jogo, remonta o cenário e publica (Painel e esta aba). Leva alguns minutos; aqui aparece na hora, no site público em 10 a 15 min.</p>
+    da análise só deste jogo, remonta o cenário e publica (Painel e esta aba). Leva alguns minutos; aqui aparece na hora, no site público em 10 a 15 min.
+    Minutos, titulares e calcular sem publicar: <a href="http://127.0.0.1:8767/" target="_blank" rel="noopener">central do dia</a>.</p>
     <div class="cen-duas">${lado(g.lados[0])}${lado(g.lados[1])}</div>
     <p class="cen-pc"><input type="text" data-pcnome placeholder="outro nome (sobrenome basta)" aria-label="outro nome"><button type="button" class="fd-jbtn" data-pcadd>marcar fora</button></p>
     <p><button type="button" data-pcgo${pc.ocupado || !marc.length ? " disabled" : ""}>Recalcular${marc.length ? `: ${esc(marc.join(", "))}` : ""}</button>
