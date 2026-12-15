@@ -981,6 +981,9 @@ table.fd-jog { min-width: 640px; }
 .cen-duas table.fd-t .num { white-space: nowrap; }
 .cen-duas .fd-div { width: 60px; }
 .cen-lin th:not(:first-child), .cen-lin td.num { text-align: right; }
+.cen-fraco { font-weight: 400; opacity: .75; }
+.cen-ord { font: inherit; font-weight: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; }
+.cen-ord:hover { color: var(--ink); text-decoration: underline; }
 .cen-frase + .muted { margin-bottom: 14px; }
 .cen-pc { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; align-items: center; }
 .cen-pc input { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); min-width: 220px; }

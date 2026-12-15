@@ -52,18 +52,33 @@ function jogadores(L) {
 const dif1 = (x) => sinal(x).replace(/^([+−]?\d+)$/, "$1,0");
 const casa = (x) => x == null ? `<td class="num muted">–</td>` : Array.isArray(x)
   ? `<td class="num"${x[1] ? ` title="Over ${x[1].toFixed(2).replace(".", ",")} · Under ${(x[2] ?? 0).toFixed(2).replace(".", ",")}"` : ""}>${n1(x[0])}</td>` : `<td class="num">${n1(x)}</td>`;
-const tabLinhas = (tit, v) => !v.length ? "" : `<div><div class="tbl-wrap"><table class="fd-t cen-lin"><thead><tr><th>${tit}</th><th>conta</th><th>mercado</th><th>dif.</th><th>FD</th><th>DK</th></tr></thead><tbody>${v.map((x) =>
+// 15/12/2026 (pedido do usuário): dif. com a cor do lado (verde = conta acima do mercado = Over, vermelho = Under), forte a partir
+// de 1 ponto / 0,5 rebote ou assistência (nas faixas testadas em funil/dif_mercado.py é onde o mercado errou de lado); o cabeçalho
+// "dif." ordena (padrão = mais longe da linha do que o comum → Over no topo → Under no topo; vale para as três tabelas)
+let ORD_DIF = 0;
+export function trocarOrdemDif() { ORD_DIF = ORD_DIF === 0 ? 1 : ORD_DIF === 1 ? -1 : 0; }
+const FORTE = { pts: 1, reb: 0.5, ast: 0.5, jogo: 2 };
+const corDif = (x, k) => {
+  if (!x.dif || (k === "jogo" && x.margem)) return "muted";
+  return `${x.dif > 0 ? "fun-o" : "fun-u"}${x.longe || Math.abs(x.dif) >= FORTE[k] ? "" : " cen-fraco"}`;
+};
+const tabLinhas = (tit, v, k) => {
+  if (!v.length) return "";
+  const ord = k === "jogo" || !ORD_DIF ? v : v.slice().sort((a, b) => ORD_DIF * ((b.dif ?? 0) - (a.dif ?? 0)));
+  const th = k === "jogo" ? "<th>dif.</th>" : `<th><button type="button" class="cen-ord" data-ordif title="ordenar pela diferença (conta − mercado): padrão → Over no topo → Under no topo">dif. ${ORD_DIF > 0 ? "▼" : ORD_DIF < 0 ? "▲" : "↕"}</button></th>`;
+  return `<div><div class="tbl-wrap"><table class="fd-t cen-lin"><thead><tr><th>${tit}</th><th>conta</th><th>mercado</th>${th}<th>FD</th><th>DK</th></tr></thead><tbody>${ord.map((x) =>
   `<tr><td>${x.time ? `<b>${esc(x.nome)}</b> <small class="muted">${esc(x.time)}</small>` : esc(x.nome)}</td><td class="num"><b>${n1(x.conta)}</b></td><td class="num">${n1(x.merc)}</td>
-    <td class="num"><span class="${x.longe ? (x.longe > 0 ? "fun-o" : "fun-u") : "muted"}">${x.longe ? (x.longe > 0 ? "▲ " : "▼ ") : ""}${dif1(x.dif)}</span></td>${casa(x.fd)}${casa(x.dk)}</tr>`).join("")}</tbody></table></div></div>`;
+    <td class="num"><span class="${corDif(x, k)}">${x.longe ? (x.longe > 0 ? "▲ " : "▼ ") : ""}${dif1(x.dif)}</span></td>${casa(x.fd)}${casa(x.dk)}</tr>`).join("")}</tbody></table></div></div>`;
+};
 
 function contraLinhas(g) {
   const l = g.linhas;
   if (!l) return "";
   const h = new Date(l.hora).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const v = l.regua?.pts?.[0], vies = v == null || Math.abs(v) < 0.2 ? "" : ` Nos pontos a conta de hoje fica em média ${n1(Math.abs(v))} ${v < 0 ? "abaixo" : "acima"} das linhas, e isso já está descontado na marca.`;
-  return bloco("Nossa conta × FD e DK", `linhas de ${h}`, `<div class="cen-duas">${tabLinhas("jogo", l.jogo)}${tabLinhas("pontos", l.pts)}${tabLinhas("rebotes", l.reb)}${tabLinhas("assistências", l.ast)}</div>
+  return bloco("Nossa conta × FD e DK", `linhas de ${h}`, `<div class="cen-duas">${tabLinhas("jogo", (l.jogo || []).map((x) => ({ ...x, margem: / na frente por$/.test(x.nome) })), "jogo")}${tabLinhas("pontos", l.pts, "pts")}${tabLinhas("rebotes", l.reb, "reb")}${tabLinhas("assistências", l.ast, "ast")}</div>
     ${l.sem?.length ? `<p class="muted fd-fn">Sem linha de pontos: ${esc(l.sem.join(", "))}.</p>` : ""}
-    <p class="muted fun-nota">Mercado é o que a linha e a odd projetam juntas, média das duas casas. ▲▼ = mais longe da linha do que o comum hoje.${vies}
+    <p class="muted fun-nota">Mercado é o que a linha e a odd projetam juntas, média das duas casas. Dif. = conta − mercado: verde = a conta acima (lado do Over), vermelho = abaixo (Under); cor forte a partir de 1 ponto ou 0,5 rebote/assistência. ▲▼ = mais longe da linha do que o comum hoje. Clique em dif. para ordenar.${vies}
       Nos nossos testes a linha antes do jogo acertou mais do que qualquer projeção: a diferença mostra onde o cenário discorda do mercado.</p>`);
 }
 

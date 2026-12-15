@@ -4,7 +4,7 @@
 // Aba Cenário (14/12): o que um time muda no outro, em cenario.js (data/cenarios/<dia>.enc).
 // Aba Detalhado: um jogo por vez, por lado: funis do lado, pontos (dieta), rebotes e assistências (o porquê, depois).
 import { $, esc, pct } from "./formato.js";
-import { cenarioJogo } from "./cenario.js";
+import { cenarioJogo, trocarOrdemDif } from "./cenario.js";
 
 async function json(u) {
   const r = await fetch(u, { cache: "no-cache" });
@@ -322,6 +322,7 @@ function desenhar() {
     ficar acima dele (5 pp ou mais = valida) quer dizer que a margem está do outro lado. Abaixo do cego = a casa pesa a mão nesse lado.</p>` : detalhado(D));
   el.querySelectorAll("[data-aba]").forEach((b) => (b.onclick = () => { ABA = b.dataset.aba; desenhar(); }));
   el.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { CJOGO = Number(b.dataset.c); desenhar(); }));
+  el.querySelectorAll("[data-ordif]").forEach((b) => (b.onclick = () => { trocarOrdemDif(); desenhar(); }));
   el.querySelectorAll("[data-j]").forEach((b) => (b.onclick = () => { JOGO = Number(b.dataset.j); desenhar(); }));
   el.querySelectorAll("[data-pcm]").forEach((b) => (b.onclick = () => {
     const s = PCX[b.dataset.pcm], n = b.dataset.n;
