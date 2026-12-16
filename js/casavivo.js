@@ -65,16 +65,33 @@ function lerColetas() {
 }
 
 // jogador do Painel citado no mercado (nome inteiro colado no texto ou as palavras do nome em qualquer ordem)
-function acharJog(jogadores, texto) {
+function acharJogEstrito(jogadores, texto) {
   const chave = nomeChave(texto), ws = new Set(palavras(texto));
   return jogadores.find((j) => { const k = nomeChave(j.nome); return k.length >= 6 && chave.includes(k); })
-    || jogadores.find((j) => temNome(ws, palavras(j.nome)))
-    || porSobrenome(jogadores.map((j) => [j, palavras(j.nome)]), ws);
+    || jogadores.find((j) => temNome(ws, palavras(j.nome)));
+}
+// 16/12/2026 (Stake, SAS × TOR): "Harrison Barnes" (fora da análise do dia) caía no Scottie Barnes pelo sobrenome e a
+// linha dele (PRA 9,5) virava a do Scottie. O sobrenome (apelido × nome de registro) não vale se o candidato já foi
+// achado pelo nome completo em outro mercado do mesmo jogo (tomados) ou se o texto traz o nome completo de OUTRO jogador
+// conhecido do dia (cenário: elenco com 12+ min; lesões da análise).
+function acharJog(jogadores, texto, tomados = new Set(), conhecidos = []) {
+  const j = acharJogEstrito(jogadores, texto);
+  if (j) return j;
+  const s = porSobrenome(jogadores.map((x) => [x, palavras(x.nome)]), new Set(palavras(texto)));
+  if (!s || tomados.has(s.aid)) return undefined;
+  const chave = nomeChave(texto), ks = nomeChave(s.nome);
+  return conhecidos.some((k) => k !== ks && chave.includes(k)) ? undefined : s;
+}
+function conhecidosDo(dia) {
+  const v = new Set(CEN.dia === dia.data && CEN.mapa ? CEN.mapa.keys() : []);
+  for (const g of dia.jogos || []) for (const l of Object.values(g.lesoes || {}).flat()) v.add(nomeChave(String(l).replace(/\s*\(.*$/, ""))); // "Nome (Out)"
+  return [...v].filter((k) => k.length >= 6);
 }
 
 // linhas da coleta → [{casa, g, j, k, L, O, U, em, mercado}]; o jogo é o da análise do dia com mais jogadores citados
 function linhasDaColeta(coletas, dia) {
   const out = [], sem = [], lendo = new Set();
+  let conhec = null;
   // leitura automática primeiro: o jogo que ela está lendo não usa a captura manual da mesma casa
   const fila = [...Object.entries(coletasAuto()), ...Object.entries(coletas)].flatMap(([casa, co]) => (co?.eventos || []).map((ev) => [casa, co, ev]));
   for (const [casa, co, ev] of fila) {
@@ -93,12 +110,14 @@ function linhasDaColeta(coletas, dia) {
     if (!g) { if ((ev.mercados || []).length) sem.push(`${CASAS[casa] || casa}: ${ev.nome} (nenhum jogador da análise do dia)`); continue; }
     if (ev.auto) lendo.add(`${casa}|${g.id}`);
     else if (lendo.has(`${casa}|${g.id}`)) continue;
+    const tomados = new Set(textos.map((t) => acharJogEstrito(g.jogadores, t)?.aid).filter((a) => a != null));
+    conhec ||= conhecidosDo(dia);
     ev.mercados.forEach((m, i) => {
       const nm = m.nome.toLowerCase();
       if (PARCIAL.test(nm) || OUTRO.test(nm)) return;
       const tipo = STATS.find(([, ok]) => ok(nm))?.[0];
       const ks = DE_TIPO[tipo];
-      const j = ks && acharJog(g.jogadores, textos[i]);
+      const j = ks && acharJog(g.jogadores, textos[i], tomados, conhec);
       if (!j) { sem.push(`${CASAS[casa] || casa}: ${m.nome}`); return; }
       for (const p of [...(m.pares || []), ...(m.soMais || []), ...(m.susp || [])]) out.push({ casa, g, j, k: ks.length === 1 ? ks[0] : tipo, ks, L: p.L, O: p.O, U: p.U, em: m.em || ev.em || co.em, mercado: m.nome.split(" | ")[0], x: p.x || null, ev: ev.nome });
     });
