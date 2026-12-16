@@ -17,7 +17,7 @@ const VELHA_MIN = 3;
 const ST = { resumos: new Map(), buscado: new Map(), dados: null, mv: null, carregando: false, partes: new Map(), html: new Map(), multi: "" };
 // ordem da tabela (12/11/2026, usuário: "ordenar por EV, as de maior EV no topo"): ev (padrão) | dif | nome
 // 03/12/2026 (usuário): todos os jogos numa tabela só, ordenada por EV (ev = o nosso, evm = pelo mercado)
-let ORDEM = (() => { try { return localStorage.getItem("traderpoly.casa.ordem") === "evm" ? "evm" : "ev"; } catch { return "ev"; } })();
+let ORDEM = (() => { try { const o = localStorage.getItem("traderpoly.casa.ordem"); return o === "evm" || o === "cen" ? o : "ev"; } catch { return "ev"; } })();
 // 03/12/2026 (usuário): mostrar só Over ou só Under pela justa (j), pelo mercado (m) ou pelos dois juntos; null = todos
 let FILTRO = (() => { const l = (v) => (v === "O" || v === "U" ? v : null); try { const f = JSON.parse(localStorage.getItem("traderpoly.casa.filtro") || "{}"); return { j: l(f?.j), m: l(f?.m) }; } catch { return { j: null, m: null }; } })();
 const ladoPos = (evO, evU) => (evO > 0 ? "O" : evU > 0 ? "U" : null); // lado com EV positivo
@@ -41,14 +41,22 @@ function carregarCenario(data) {
     return m;
   }).catch(() => null).then((m) => { Object.assign(CEN, { dia: data, em: Date.now(), mapa: m, pend: null }); return m; }));
 }
-function cenarioHtml(c, r) {
+// projeção do cenário na estatística da linha (somas: pontos + rebotes + …). z = (cenário − linha) ÷ o ± da linha justa
+// (a variação normal dele ali; sem ele, √projeção): a ordem "cenário". Em % da linha, 0,4 rebote numa linha de 2,5 passava
+// na frente de 2 pontos numa de 20.
+function cenarioVal(c, r, dp) {
   const ks = r.k === "pra" ? ["pts", "reb", "ast"] : r.ks;
-  if (!c) return `<span class="muted" title="Sem projeção do cenário para ele (menos de 12 min na conta, fora da conta ou o cenário do dia ainda não saiu).">—</span>`;
-  if (ks.some((k) => !Array.isArray(c[k]))) return `<span class="muted" title="O cenário projeta só pontos, rebotes, assistências e as somas. Cestas de 3: ele mede tentativas, e o acerto é sorte.">—</span>`;
+  if (!c || ks.some((k) => !Array.isArray(c[k]))) return null;
   const hoje = ks.reduce((t, k) => t + c[k][1], 0), med = ks.reduce((t, k) => t + c[k][0], 0), dif = hoje - r.L;
+  return { ks, hoje, med, dif, z: dif / (dp > 0 ? dp : Math.sqrt(Math.max(hoje, 1))) };
+}
+function cenarioHtml(c, r, v) {
+  if (!c) return `<span class="muted" title="Sem projeção do cenário para ele (menos de 12 min na conta, fora da conta ou o cenário do dia ainda não saiu).">—</span>`;
+  if (!v) return `<span class="muted" title="O cenário projeta só pontos, rebotes, assistências e as somas. Cestas de 3: ele mede tentativas, e o acerto é sorte.">—</span>`;
+  const { ks, hoje, med, dif, z } = v;
   const cf = ks.length === 1 && c[ks[0]][2] ? ` · confronto ${c[ks[0]][2] > 0 ? "+" : "−"}${Math.abs(c[ks[0]][2])}%` : "";
   const tip = `Projeção do cenário do jogo (aba Cenário da página Funis): média da temporada ${num(med)} → hoje ${num(hoje)}, com ${num(c.min, 0)} min (normal dele ${num(c.min0, 0)})${cf}. Serve para entender o jogo; pré-jogo a linha da DK/FD costuma saber mais que qualquer projeção.`;
-  const d = Math.abs(dif) < 0.05 ? `<span class="muted">= casa</span>` : `<b style="color:${dif > 0 ? "var(--sig-o)" : "var(--sig-u)"}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b> <span class="muted">vs casa</span>`;
+  const d = Math.abs(dif) < 0.05 ? `<span class="muted">= casa</span>` : `<b style="color:${dif > 0 ? "var(--sig-o)" : "var(--sig-u)"}">${dif > 0 ? "▲ +" : "▼ −"}${num(Math.abs(dif))}</b> <span class="muted" title="diferença ÷ o ± da linha justa (a variação normal dele nesta estatística): é por ela que a ordem &quot;cenário × casa&quot; organiza">vs casa · ${num(Math.abs(z), 2)} ±</span>`;
   return `<span title="${esc(tip)}"><b>${num(hoje)}</b> <span class="muted">· média ${num(med)}</span></span><small class="cv-dif">${d}</small>`;
 }
 
@@ -395,8 +403,9 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
     const rotH = vivoJ && !segura && ag && ladoS ? rotLado(rotCtx(rotacaoInfo(r.j, rel, ag), rotacaoAgora(r.j, rel, ag)), ladoS, r.k, !!b?.starter) : "";
     const ch1 = `${r.j.aid}|${r.k}|${r.casa}`;
     const jg = rotulo || multiCasa ? `<small class="cv-sub">${[rotulo, multiCasa ? esc(CASAS[r.casa] || r.casa) : ""].filter(Boolean).join(" · ")}</small>` : "";
-    const cenH = w.antes ? cenarioHtml(d.cen?.get(nomeChave(r.j.nome)), r) : "";
-    return { k: ch1, w, pre: w.antes, fj: segura ? null : ladoPos(evO, evU), fm: segura ? null : ladoPos(mkVale?.evO, mkVale?.evU), html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? cacaChip(r.j, b, rel, r.k, { quadra: ag ? ag.quadra : null, mg: margem(r.j.time), rinfo: ag ? rotacaoInfo(r.j, rel, ag) : null, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
+    const cenJ = w.antes ? d.cen?.get(nomeChave(r.j.nome)) : null, cenV = cenarioVal(cenJ, r, ch?.dp);
+    const cenH = w.antes ? cenarioHtml(cenJ, r, cenV) : "";
+    return { k: ch1, w, pre: w.antes, cen: cenV ? Math.abs(cenV.z) : null, fj: segura ? null : ladoPos(evO, evU), fm: segura ? null : ladoPos(mkVale?.evO, mkVale?.evU), html: `<tr data-k="${ch1}"${cls ? ` class="${cls}"` : ""}><td>${dot}<b>${esc(r.j.nome)}</b>${seloMin(r.j, rel)}${matchupChip(r.j)}${r.k === "ast" || r.k === "reb" ? cacaChip(r.j, b, rel, r.k, { quadra: ag ? ag.quadra : null, mg: margem(r.j.time), rinfo: ag ? rotacaoInfo(r.j, rel, ag) : null, jog: ag?.jogou }) : ""} <span class="muted">${NOME_K[r.k]}</span>${jg}${sub}</td>
       <td class="n">${!r.O && !r.U ? `${num(r.L)} <span class="muted">· suspensa</span>` : r.O && r.U ? `${num(r.L)} <span class="muted">· ${num(r.O, 2)} / ${num(r.U, 2)}</span>`
         : /marco/i.test(r.mercado || "") ? `<span title="marco: a casa só oferece o Mais (${num(r.L + 0.5, 0)} ou mais = Mais de ${num(r.L)})">${num(r.L + 0.5, 0)}+</span> <span class="muted">· só Mais ${num(r.O, 2)}</span>`
         : `${num(r.L)} <span class="muted" title="o outro lado está suspenso na casa">· ${r.O ? `só Mais ${num(r.O, 2)}` : `só Menos ${num(r.U, 2)}`}</span>`}</td>
@@ -449,7 +458,9 @@ function jogosTxt(dia, linhas) {
   });
   return [...autos, ...man, temPausa() && autos.length ? `<button type="button" class="chip" data-todos>ler todos</button>` : ""].join(" ");
 }
-const cmpOrdem = (a, b) => (ORDEM === "evm" ? evMerc(b.w) - evMerc(a.w) : 0) || evMax(b.w) - evMax(a.w) || Math.abs(b.w.dif) - Math.abs(a.w.dif) || a.k.localeCompare(b.k);
+// "cen" (16/12/2026, usuário): maior diferença do cenário para a linha da casa, em % da linha; sem cenário (jogo começado,
+// cestas de 3) vai para o fim, por EV
+const cmpOrdem = (a, b) => (ORDEM === "evm" ? evMerc(b.w) - evMerc(a.w) : ORDEM === "cen" ? (b.cen ?? -1) - (a.cen ?? -1) : 0) || evMax(b.w) - evMax(a.w) || Math.abs(b.w.dif) - Math.abs(a.w.dif) || a.k.localeCompare(b.k);
 // tabela única: troca só as linhas que mudaram; a ordem por EV é refeita na hora, menos com o mouse em cima (não foge do dedo)
 function pintar(el, dia, linhas) {
   const todos = [...ST.partes.values()].flatMap((p) => p.itens);
@@ -483,7 +494,10 @@ function pintar(el, dia, linhas) {
   poe("#cv-regra", [...ST.partes.values()].some((p) => p.temRegra) ? REGRAS_TXT : "");
   const fora = [...ST.partes.values()].flatMap((p) => p.fora);
   poe("#cv-fora", fora.length ? `Sem conta: ${fora.map((w) => `${esc(w.r.j.nome)} ${NOME_K[w.r.k]} (${w.fora})`).join(" · ")}` : "");
-  poe("#cv-ordem", `Ordenar por: ${[["ev", "maior EV"], ["evm", "maior EV pelo mercado"]].map(([k, t]) => `<button type="button" class="chip" data-ordem="${k}" aria-pressed="${ORDEM === k}" style="${ORDEM === k ? "background:var(--accent);color:var(--panel);border-color:var(--accent)" : ""}">${t}</button>`).join(" ")}`);
+  // "cenário" só aparece com jogo antes de começar; sem ele a ordem "cen" cai no EV (o botão do EV fica marcado)
+  const temPre = todos.some((it) => it.pre), oVis = ORDEM === "cen" && !temPre ? "ev" : ORDEM;
+  const ords = [["ev", "maior EV"], ["evm", "maior EV pelo mercado"], ...(temPre ? [["cen", "cenário × casa", "Maior diferença entre a projeção do cenário e a linha da casa, medida no ± da linha justa (a variação normal dele na estatística; Over e Under juntos). Só antes do jogo; o resto vai para o fim, por EV."]] : [])];
+  poe("#cv-ordem", `Ordenar por: ${ords.map(([k, t, tip]) => `<button type="button" class="chip" data-ordem="${k}" aria-pressed="${oVis === k}"${tip ? ` title="${tip}"` : ""} style="${oVis === k ? "background:var(--accent);color:var(--panel);border-color:var(--accent)" : ""}">${t}</button>`).join(" ")}`);
   poe("#cv-filtro", `Só: ${[["j", "justa", "EV positivo pela linha justa neste lado"], ["m", "mercado", "EV positivo pela DK/FD neste lado (linha que já mexeu depois do último lance dele)"]].map(([q, t, tip]) => [["O", "Over", "--good"], ["U", "Under", "--bad"]].map(([l, n, cor]) => `<button type="button" class="chip" data-filtro="${q}${l}" aria-pressed="${FILTRO[q] === l}" title="${tip}. Clique de novo para tirar; justa e mercado juntos = as duas condições." style="${FILTRO[q] === l ? `background:var(${cor});color:var(--panel);border-color:var(${cor})` : ""}">${n} ${t}</button>`).join(" ")).join(" · ")}`);
   const nf = FILTRO.j || FILTRO.m ? `${itens.length || "nenhuma"} de ${todos.length} linhas` : "";
   if (el.querySelector("#cv-n").textContent !== nf) el.querySelector("#cv-n").textContent = nf;
