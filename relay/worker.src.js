@@ -462,9 +462,51 @@ async function plBuscar(env, nome, arg = null) {
   return { ...corpo, em: plMem[chave].em };
 }
 
+// ===== VIGIA pelo Telegram (21/12/2026, pedido do usuário: "eu posso pedir para o vigia parar pelo telegram?") =====
+// O Telegram manda as mensagens que ele escreve ao bot para POST /tg/<segredo> (webhook; segredo tirado do PL_ACESSO, conferido
+// também no cabeçalho X-Telegram-Bot-Api-Secret-Token). Só vale a conversa TELEGRAM_CHAT_ID. Comandos: parar · parar de vez ·
+// voltar · status. O pedido fica no KV ("vigia:cmd"); o vigia no PC lê em GET /vigia/cmd (X-Acesso) a cada minuto.
+// Ligar uma vez: GET /vigia/ligar-webhook (X-Acesso); não troca um webhook de outro endereço sem &forcar=1.
+async function vigiaSegredo(env) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${env.PL_ACESSO}|tg-vigia`));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 40);
+}
+function vigiaComando(txt) {
+  const t = String(txt || "").trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/^\//, "").replace(/@\w+$/, "");
+  if (/^(parar|para|pare|stop)\b.*\b(de vez|sempre)\b/.test(t)) return "parar_sempre";
+  if (/^(parar|para|pare|stop)\b/.test(t)) return "parar";
+  if (/^(voltar|volta|religar|religa|continuar|continua|start)\b/.test(t)) return "voltar";
+  if (/^(status|estado|vigia)\b/.test(t)) return "status";
+  return null;
+}
+async function vigiaWebhook(request, env) {
+  const seg = await vigiaSegredo(env);
+  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== seg) return new Response("ok");
+  const u = await request.json().catch(() => ({}));
+  const m = u.message || u.edited_message;
+  if (!m || String(m.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return new Response("ok");
+  const cmd = vigiaComando(m.text);
+  const visto = env.ENVIADOS ? JSON.parse((await env.ENVIADOS.get("vigia:visto")) || "null") : null;
+  const vivo = visto && Date.now() - visto.em < 3 * 60e3;
+  if (cmd === "status" || !cmd) {
+    await telegram(env, !cmd ? "Comandos do vigia: <b>parar</b> · <b>parar de vez</b> · <b>voltar</b> · <b>status</b>"
+      : vivo ? `🛰 vigia rodando${visto.parado ? " (PARADO a pedido; 'voltar' retoma)" : ""} · visto há ${Math.round((Date.now() - visto.em) / 1000)} s${visto.txt ? ` · ${h(visto.txt)}` : ""}`
+        : `vigia não está rodando agora${visto ? ` (visto pela última vez ${dataBR(visto.em)})` : ""}. Ele sobe sozinho 15 min antes do 1º jogo.`);
+    return new Response("ok");
+  }
+  if (env.ENVIADOS) await env.ENVIADOS.put("vigia:cmd", JSON.stringify({ cmd, em: Date.now() }), { expirationTtl: 2 * 86400 });
+  await telegram(env, cmd === "voltar" ? `▶️ pedido recebido: o vigia volta em até 1 min${vivo ? "" : " (ele não está rodando agora; vale para a próxima subida)"}`
+    : `⏹ pedido recebido: o vigia para em até 1 min${cmd === "parar_sempre" ? " e não é mais agendado (para voltar a agendar, peça no chat do Claude)" : " (só nesta noite; 'voltar' retoma)"}${vivo ? "" : " — ele não está rodando agora: vale quando subir"}`);
+  return new Response("ok");
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    if (request.method === "POST" && new URL(request.url).pathname.startsWith("/tg/") && env.PL_ACESSO) {
+      if (new URL(request.url).pathname !== `/tg/${await vigiaSegredo(env)}`) return new Response("não", { status: 404 });
+      return vigiaWebhook(request, env);
+    }
     if (request.method !== "GET") return new Response('{"erro":"use GET"}', { status: 405, headers: CORS });
     const url = new URL(request.url);
     const json = (o, status = 200) => new Response(JSON.stringify(o, null, 1), { status, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
@@ -472,6 +514,35 @@ export default {
     if (url.pathname === "/teste") {
       const r = await telegram(env, "✅ Trader Poly conectado. Os sinais ao vivo e pré-jogo vão chegar aqui.");
       return json(r, r.ok ? 200 : 500);
+    }
+    // 21/12/2026 (pedido do usuário): sinais do VIGIA ao vivo (nba_pbp/vivo/vigia.mjs, no PC dele) → Telegram. Fechada pelo
+    // token do login (PL_ACESSO, cabeçalho X-Acesso); sem o secret a rota não abre. ?t=<texto, até 900> &id=<evento: não repete>
+    if (url.pathname === "/vigia") {
+      if (!env.PL_ACESSO || request.headers.get("X-Acesso") !== env.PL_ACESSO) return json({ erro: "acesso" }, 403);
+      const t = String(url.searchParams.get("t") || "").slice(0, 900);
+      if (!t) return json({ erro: "sem texto" }, 400);
+      const id = String(url.searchParams.get("id") || "").replace(/[^\w-]/g, "").slice(0, 60);
+      if (id && (await jaEnviado(env, `vigia:${id}`))) return json({ ok: true, repetido: true });
+      const r = await telegram(env, t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+      if (r.ok && id) await marcar(env, `vigia:${id}`, 86400);
+      return json(r, r.ok ? 200 : 502);
+    }
+    if (url.pathname === "/vigia/cmd" || url.pathname === "/vigia/ligar-webhook") {
+      if (!env.PL_ACESSO || request.headers.get("X-Acesso") !== env.PL_ACESSO) return json({ erro: "acesso" }, 403);
+      if (url.pathname === "/vigia/cmd") { // o vigia pergunta a cada minuto; fica registrado que ele está vivo (status)
+        const cmd = env.ENVIADOS ? JSON.parse((await env.ENVIADOS.get("vigia:cmd")) || "null") : null;
+        if (env.ENVIADOS) await env.ENVIADOS.put("vigia:visto", JSON.stringify({ em: Date.now(), parado: url.searchParams.get("parado") === "1",
+          txt: String(url.searchParams.get("txt") || "").slice(0, 200) }), { expirationTtl: 2 * 86400 });
+        return json({ cmd });
+      }
+      if (!env.TELEGRAM_TOKEN) return json({ erro: "TELEGRAM_TOKEN não configurado" }, 500);
+      const tg = (m, corpo) => fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/${m}`, corpo ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) } : {}).then((r) => r.json());
+      const alvo = `${url.origin}/tg/${await vigiaSegredo(env)}`;
+      const info = await tg("getWebhookInfo");
+      const atual = info?.result?.url || "";
+      if (atual && atual !== alvo && url.searchParams.get("forcar") !== "1") return json({ ok: false, erro: "o bot já tem outro webhook; nada mudou (use &forcar=1 para trocar)", outro: atual.replace(/\/tg\/.*/, "/tg/…") }, 409);
+      const r = await tg("setWebhook", { url: alvo, secret_token: await vigiaSegredo(env), allowed_updates: ["message", "edited_message"], drop_pending_updates: true });
+      return json({ ok: !!r?.ok, descricao: r?.description || null, antes: atual ? "tinha webhook" : "sem webhook" });
     }
     if (url.pathname === "/status") {
       const antigo = env.ENVIADOS ? JSON.parse((await env.ENVIADOS.get("status")) || "[]") : [];
