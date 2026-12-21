@@ -3,7 +3,7 @@
 // Atualiza a cada 10 s (30 s até 30/11/2026) pelo box score da ESPN. Base: linha da DraftKings da análise do dia (sem linha: projeção do
 // Edgely) ÷ minutos projetados. Estimativa simples e NÃO calibrada contra linhas ao vivo.
 import { esc } from "./formato.js";
-import { achadosChips, carregarAchados, lootCaixa, lootFimJogo, lootPintar } from "./achados.js";
+import { ACHADOS_NA_TELA, achadosChips, carregarAchados, lootCaixa, lootFimJogo, lootPintar } from "./achados.js";
 import { alertasRodar, botaoAlerta, faixaVazia, jogosComAlerta, ligarAlertas } from "./alertas.js";
 import { contarAte, emQuadra, segundosPorPeriodo, tempoDe, trechosHoje } from "./jogada.js";
 import { atualizarRegistro, preencher, resolverPendentes } from "./registro.js";
@@ -2527,7 +2527,7 @@ export async function tabelasPainel(esperarCj = true) {
   ]);
   Object.assign(PAINEL, { pol, cm, cal });
   // achados dos estudos por time (10/12/2026; cifrado): espera só com o login feito (antes, decifrar aguardaria a senha)
-  const ach = carregarAchados();
+  const ach = ACHADOS_NA_TELA ? carregarAchados() : null; // 21/12/2026: chips fora do site (achados.js)
   if (ach && globalThis.TP_ACESSO?.token?.()) await ach;
   if (esperarCj && PAINEL.cjP) await PAINEL.cjP;
 }

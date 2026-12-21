@@ -91,11 +91,16 @@ function condicoes(w, c, cx) {
 }
 
 // cx = { rel, quadra, b (box), x (estimar: est[k].feito/deveria/pre/mk.L), mg (placar do time dele), sim, linha(k), rv (rotVivo: dur do trecho), tm (o time dele) }
+// 21/12/2026: o usuário tirou os chips de achados do site ("pode tirar chip"; nos jogos depois dos estudos deram −3%, contra
+// +32% dentro deles). O motor continua (chips_replay, auditoria_chips e a leitura ao vivo leem achadosEstado); só não
+// desenha o chip no quadro nem o Loot. Voltar = true.
+export const ACHADOS_NA_TELA = false;
+
 export function achadosChips(j, cx) {
   const l = A.aid.get(String(j?.aid));
   if (!l?.length) return "";
   const vivo = !!cx.rel && !cx.rel.fim && cx.rel.p >= 1;
-  return l.map((c) => {
+  const html = l.map((c) => {
     const js = (c.j || []).map((w) => condicoes(w, c, cx));
     const on = vivo && js.some((cs) => cs.length && cs.every(([, ok]) => ok === true));
     A.ult.set(`${j.aid}|${c.id}`, { js, on, vivo, sim: !!cx.sim });
@@ -104,6 +109,7 @@ export function achadosChips(j, cx) {
     const rot = c.r !== "C" || on ? ` · ${esc(c.rot)}` : "";
     return ` <span class="wow-chip q-${cls}${on ? " on" : ""}" data-ach="${esc(c.id)}" data-ach-aid="${esc(String(j.aid))}" tabindex="0"><i class="${c.lado === "O" ? "o" : "u"}">${c.lado === "O" ? "▲" : "▼"}</i>${NOME_K[c.k]?.[0] || c.k}${rot}</span>`;
   }).join("");
+  return ACHADOS_NA_TELA ? html : "";
 }
 
 // estado do último desenho de cada chip (auditoria/testes: janelas, condições e se acendeu)
@@ -159,7 +165,7 @@ function lootHtml(tipo, selG) {
     : `<p class="loot-vazio">${tipo === "sim" ? "Nenhum achado aceso neste momento do jogo." : "Nenhum achado aceso agora. Quando a janela de um chip abrir em qualquer jogo ao vivo, ele cai aqui."}</p>`}`;
 }
 // a caixa (Painel: coluna da direita e topo; Celular; Simulador); selG = o jogo aberto (os outros ganham "abrir")
-export const lootCaixa = (tipo, cls = "", selG = "") =>
+export const lootCaixa = (tipo, cls = "", selG = "") => !ACHADOS_NA_TELA ? "" :
   `<div class="loot ${cls}" data-loot="${tipo}"${selG ? ` data-loot-sel="${esc(String(selG))}"` : ""}>${lootHtml(tipo, selG ? String(selG) : "")}</div>`;
 const LOOT_HTML = new WeakMap();
 // repinta as caixas na tela (a contagem de 15 s anda a cada segundo; só troca o HTML quando muda)
