@@ -2,6 +2,7 @@
 // quanto deveria ter feito com os minutos que jogou (ritmo normal dele) e a linha justa estimada para o fim do jogo.
 // Atualiza a cada 10 s (30 s até 30/11/2026) pelo box score da ESPN. Base: linha da DraftKings da análise do dia (sem linha: projeção do
 // Edgely) ÷ minutos projetados. Estimativa simples e NÃO calibrada contra linhas ao vivo.
+import { aplicarUso, temUso } from "./uso.js";
 import { esc } from "./formato.js";
 import { ACHADOS_NA_TELA, achadosChips, carregarAchados, lootCaixa, lootFimJogo, lootPintar } from "./achados.js";
 import { alertasRodar, botaoAlerta, faixaVazia, jogosComAlerta, ligarAlertas } from "./alertas.js";
@@ -982,6 +983,7 @@ export function grupoRitmoMin(rm, j, box, jog, me) {
   }
   return rp < 1.0 ? 2 : rp < 1.3 ? 3 : 4;
 }
+// 28/12/2026 (nba_pbp/usage/): com cal.uso, `estrelas` (pts/ast/3) e `clutch` saem daqui e entram na 2ª passada (uso.js aplicarUso)
 export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   const minEsp = minEspDe(j);
   const min = box?.min || 0;
@@ -1132,7 +1134,7 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   }
   // estrela nº 1/nº 2: fator por cima do que falta (no parelho do Q3 em diante ~1,07–1,15; no blowout ~0,7–0,85)
   const fe = c && cal.rank != null ? cal.tab.estrelas?.[cal.rank] : null;
-  if (fe) for (const k of ["pts", "reb", "ast", "tpm"]) {
+  if (fe) for (const k of cal.uso ? ["reb"] : ["pts", "reb", "ast", "tpm"]) {
     const e = est[k], f = fe[k]?.[c[0]]?.[c[1]];
     if (e?.justa != null && f) e.justa = e.feito + (e.justa - e.feito) * f;
   }
@@ -1181,7 +1183,7 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   // some"; nba_pbp/clutch_justa.py): no Q4 com |placar| ≤ 6, o resto de PONTOS e CESTAS DE 3 × o fator dele, medido por
   // cima de toda a conta (liga, estrelas, faltas, minutos por jogador) e encolhido (k 80). Melhorou fora da amostra nos 3
   // testes (pares→ímpares, ímpares→pares, 2024-26→2026-27); rebotes e assistências não → ficam fora. PRA herda pela soma.
-  const fcl = c && rel.t > 2160 && rel.t < 2880 && Math.abs(cal.mg ?? cal.pm ?? 99) <= (cal.tab.clutch?.par ?? 6) ? cal.tab.clutch?.jogadores?.[j.aid] : null;
+  const fcl = c && !cal.uso && rel.t > 2160 && rel.t < 2880 && Math.abs(cal.mg ?? cal.pm ?? 99) <= (cal.tab.clutch?.par ?? 6) ? cal.tab.clutch?.jogadores?.[j.aid] : null;
   if (fcl) for (const k of ["pts", "tpm"]) {
     const e = est[k];
     if (e?.justa != null && fcl[k]) e.justa = e.feito + (e.justa - e.feito) * fcl[k];
@@ -1265,7 +1267,7 @@ export function estimar(j, box, rel, ajQ4, agora = null, cal = null) {
   if (c && ["pts", "reb", "ast"].every((k) => est[k].justa != null) && est.pra?.pre != null) {
     est.pra.justa = est.pts.justa + est.reb.justa + est.ast.justa;
   }
-  return { minEsp, minAgora, minResto: minResto * fMinFaltas * minMostra, espQ, est, rot, agora, calibrada: !!c };
+  return { minEsp, minAgora, minResto: minResto * fMinFaltas * minMostra, minJusta: minResto, espQ, est, rot, agora, calibrada: !!c };
 }
 
 // Box score da ESPN → { id: {min, pts, reb, ast, tpm, pra, pf, starter, sigla, nome} }
@@ -1418,8 +1420,9 @@ export function sinaisJogo(g, s, d) {
     if (!b || b.dnp || b.pf >= 6) continue;
     const minEsp = minEspDe(j);
     const mg = margemDe(j.time);
-    js.push({ j, b, mg, x: estimar(j, b, rel, ajusteQ4(minEsp, mg, rel, d.pol?.times?.[j.time]), agoraDe(s.plays || [], j.aid, b, rel, st), { tab: d.cal, pm: placarProj(g, j.time, mg, rel), mg: mg, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] }) });
+    js.push({ j, b, mg, x: estimar(j, b, rel, ajusteQ4(minEsp, mg, rel, d.pol?.times?.[j.time]), agoraDe(s.plays || [], j.aid, b, rel, st), { tab: d.cal, pm: placarProj(g, j.time, mg, rel), mg: mg, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid], uso: temUso(d.cal, g, j.time) }) });
   }
+  aplicarUso(d.cal, g, js, rel, minEspDe, (t) => handicapTime(g, t));
   const cen = cenarioTime(d.tim, rel, js.map(({ j, b, x }) => ({ aid: j.aid, time: j.time, tit: b.starter, est: x.est })));
   for (const { j, b, mg, x } of js) {
     const ch = chanceAgora(d.cm, rel, mg, hTime(j.time));
@@ -2065,6 +2068,11 @@ export function dadosJogo(g, s) {
   const fonteMk = (aid) => (PAINEL.mkSim ? PAINEL.mkSim[aid] ?? PAINEL.mkSim[String(aid)] : PAINEL.mkJ?.j?.[aid]);
   const vivo = st.type?.state === "in" || !!PAINEL.mkSim;
   const ult = vivo && !PAINEL.mkSim && PAINEL.mkJ ? ultimosLances(plays) : null, agoraMs = Date.now();
+  // 28/12/2026: a justa em duas passadas — os minutos que faltam de todos e, com eles, a parte de cada um na bola (uso.js)
+  const mgDe = (t) => (placar[t] != null ? placar[t] - (Object.entries(placar).find(([k]) => k !== t)?.[1] ?? 0) : null);
+  const justas = g.jogadores.map((j) => ({ j, b: box[j.aid], mg: mgDe(j.time), x: estimar(j, box[j.aid], rel, ajusteQ4(minEspDe(j), mgDe(j.time), rel, PAINEL.pol?.times?.[j.time]), agoraDe(plays, j.aid, box[j.aid], rel, st), { tab: PAINEL.cal, pm: placarProj(g, j.time, mgDe(j.time), rel), mg: mgDe(j.time), h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid], uso: temUso(PAINEL.cal, g, j.time) }) }));
+  aplicarUso(PAINEL.cal, g, justas.filter((p) => p.b), rel, minEspDe, (t) => handicapTime(g, t));
+  const xDe = new Map(justas.map((p) => [p.j, p.x]));
   for (const j of g.jogadores) {
     const b = box[j.aid];
     vistos.add(String(j.aid));
@@ -2076,7 +2084,7 @@ export function dadosJogo(g, s) {
     const rot = rotacaoAgora(j, rel, ag);
     const rinfo = rotacaoInfo(j, rel, ag);
     const rv = rotVivo(j, rel, ag, plays, b);
-    const x = estimar(j, b, rel, ajusteQ4(minEsp, margem, rel, PAINEL.pol?.times?.[j.time]), ag, { tab: PAINEL.cal, pm: placarProj(g, j.time, margem, rel), mg: margem, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
+    const x = xDe.get(j);
     if (vivo) misturarEst(PAINEL.cal, x, j, b, rel, ag, margem, fonteMk(j.aid), ult, agoraMs, !!PAINEL.mkSim);
     const quadra = st.type?.state === "in" && b ? emQuadra(plays, String(j.aid), b.starter).quadra : null;
     // minutos reais em cada quarto pelas substituições (soma conferida com o box: 161/161 a menos de 1 min, 08/11)
@@ -2418,6 +2426,13 @@ function hierChip(hv) {
   if (hv.banco) return ` <span class="chip" style="color:var(--good);border:1px solid var(--good);background:transparent" title="reserva tomando minutos: já jogou 25%+ acima do esperado até aqui e está produzindo (${t}). Reservas assim no intervalo jogam 1,13× os minutos no 2º tempo.">⇧ banco</span>`;
   return "";
 }
+// 28/12/2026 (nba_pbp/usage/): parte das finalizações do time (chute ou lance livre) que é dele em quadra. Conferido posse a posse (prova_hierarquia.py)
+function finalizaTd(p) {
+  const d = p.j.uso_dia, u = p.x?.uso;
+  if (!d) return `<td class="muted">–</td>`;
+  const hoje = u && p.x.minResto >= 1 ? 100 * u.hoje : d.hoje, cl = (p.j.uso?.[3] ?? 0) >= 0.35 ? (u ? 100 * u.clutch : d.clutch) : null, dv = hoje - d.normal;
+  return `<td><b style="color:${corDv(dv, 1.5)}">${num(hoje, 0)}%</b><small>normal ${num(d.normal, 0)}%${cl == null ? "" : ` · fim apertado <span style="color:${corDv(cl - hoje, 2)}">${num(cl, 0)}%</span>`}</small></td>`;
+}
 function hierHtml(g, porTime, rel) {
   const times = [g.fora, g.casa];
   const todos = times.flatMap((t) => (porTime[t] || []).filter((p) => p.j.hier));
@@ -2440,14 +2455,14 @@ function hierHtml(g, porTime, rel) {
       const zs = HZ.filter(([z]) => h.zonas[z][0] >= 0.15).map(([z, n]) => `${n} ${Math.round(100 * h.zonas[z][0])}%`).join(" · ");
       const hoje = !comecou ? `<span class="muted">–</span>` : !hv ? `<span class="muted">${p.b?.naoEntrou ? "não entrou" : "–"}</span>`
         : `<b style="color:${corDv((hv.rf ?? 1) - 1, 0.15)}">${hv.fga}</b> arr. <small>${hv.rf == null ? "" : `${num(hv.rf, 2)}× · pts ${num(hv.rp, 2)}×`}</small>${hv.rei ? " 👑" : hv.banco ? " ⇧ banco" : hv.volume ? ` <small style="color:var(--good)">volume</small>` : ""}`;
-      return `<tr><td><b>${esc(p.j.nome)}</b><small>${i + 1}º do time em arremessos · ${num(h.fga_j)} por jogo · ${zs}</small></td>
+      return `<tr><td><b>${esc(p.j.nome)}</b><small>${i + 1}º do time em arremessos · ${num(h.fga_j)} por jogo · ${zs}</small></td>${finalizaTd(p)}
         <td style="color:${corRk(h.rk_mat)}"><b>${h.rk_mat}º</b><small>aproveitamento ${pctS(h.mat, 1)}</small></td>
         <td style="color:${corDv(h.hier)}"><b>${pctS(h.hier, 1)}</b><small>${h.rk_hier}º em volume</small></td>
         <td style="color:${corDv(0.46 * h.efe, 0.02)}"><b>${pctS(0.46 * h.efe, 1)}</b><small>índice ${pctS(h.efe, 1)} · ${h.rk_efe}º</small></td>
         <td>${hoje}</td></tr>`;
     }).join("");
     return `<div class="hq-time"><p class="hq-def"><b>${esc(t)}</b> <small class="muted">ataca contra ${esc(adv)} — ${esc(adv)} nos últimos 10 jogos:</small> ${zonasDef(ps)}</p>
-      <div class="tbl-wrap"><table class="hq-tab"><thead><tr><th>Jogador <small>(ordem = quem mais arremessa)</small></th><th>Matchup<small>1º = defesa mais fácil p/ ele</small></th><th>Hierarquia<small>arremessos vs normal</small></th><th>Pontos<small>esperado (medido)</small></th><th>Hoje<small>arremessos · × normal/min</small></th></tr></thead><tbody>${linhas}</tbody></table></div></div>`;
+      <div class="tbl-wrap"><table class="hq-tab"><thead><tr><th>Jogador <small>(ordem = quem mais arremessa)</small></th><th>Finaliza<small>com quem ainda joga hoje</small></th><th>Matchup<small>1º = defesa mais fácil p/ ele</small></th><th>Hierarquia<small>arremessos vs normal</small></th><th>Pontos<small>esperado (medido)</small></th><th>Hoje<small>arremessos · × normal/min</small></th></tr></thead><tbody>${linhas}</tbody></table></div></div>`;
   };
   return `<details class="def-box hq-box" data-k="hier"${aberto("hier")}><summary class="muted">Matchup e hierarquia: quem a defesa favorece e quem está assumindo hoje</summary>
     ${times.map(tabela).join("")}

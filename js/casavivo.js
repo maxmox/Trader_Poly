@@ -4,6 +4,7 @@
 // props.html (mesmo localStorage "casas-coleta"; esta aba percebe a gravação na hora pelo evento "storage").
 // Mostra só a linha justa do Painel (feito + ritmo × minutos que faltam, `estimar`) − a linha da casa (usuário, 11/11: "é só
 // isso"; a 1ª versão com chance/EV/desvio era informação demais). Combos P+A/P+R/R+A = soma das justas. NÃO calibrado.
+import { aplicarUso, temUso } from "./uso.js";
 import { esc } from "./formato.js";
 import { nomeChave } from "./core.js";
 import { CASAS, STATS, OUTRO, PARCIAL, palavras, temNome, porSobrenome } from "./campeon.js";
@@ -300,10 +301,13 @@ function parteJogo(g, s, linhas, d, multiJogo, multiCasa) {
   // 30/11/2026: linha justa MISTA com a FD/DK ao vivo (painel.js misturarEst), a mesma do Painel; o EV sai dela
   const vivoJ = st?.type?.state === "in";
   const ult = vivoJ ? ultimosLances(s?.plays || []) : null, agoraMs = Date.now(); // também para o "lance dele há ≤ 30 s" do destaque
-  for (const j of g.jogadores) {
-    const b = box[j.aid];
-    const ag = agoraDe(s?.plays || [], j.aid, b, rel, st);
-    const x = estimar(j, b, rel, ajusteQ4(minEspDe(j), margem(j.time), rel, d.pol?.times?.[j.time]), ag, { tab: d.cal, pm: placarProj(g, j.time, margem(j.time), rel), mg: margem(j.time), h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid] });
+  // 28/12/2026: duas passadas, como no Painel (uso.js): minutos que faltam de todos → parte de cada um na bola
+  const justas = g.jogadores.map((j) => {
+    const b = box[j.aid], ag = agoraDe(s?.plays || [], j.aid, b, rel, st), mg = margem(j.time);
+    return { j, b, ag, mg, x: estimar(j, b, rel, ajusteQ4(minEspDe(j), mg, rel, d.pol?.times?.[j.time]), ag, { tab: d.cal, pm: placarProj(g, j.time, mg, rel), mg, h: handicapTime(g, j.time), rank: estrelasDe(g)[j.aid], quente: quentes[j.aid], uso: temUso(d.cal, g, j.time) }) };
+  });
+  aplicarUso(d.cal, g, justas.filter((p) => p.b), rel, minEspDe, (t) => handicapTime(g, t));
+  for (const { j, b, ag, x } of justas) {
     if (vivoJ) misturarEst(d.cal, x, j, b, rel, ag, margem(j.time), mkJ?.j?.[j.aid], ult, agoraMs);
     est.set(j.aid, { b, ag, x, rv: vivoJ ? rotVivo(j, rel, ag, s?.plays || [], b) : null });
   }
